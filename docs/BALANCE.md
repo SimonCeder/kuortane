@@ -113,3 +113,57 @@ to retreat the full 2 steps across the 240 games (5.15 per game;
 800 Russian, 436 Swedish), against 3,052 successful retreats. The
 rule bites the attacker harder — Russian units advancing into the
 Swedish position often have no legal 2-step retreat when repulsed.
+
+## Retreat-through-friendly clarification (2026-12-14)
+
+Simon clarified: a retreating unit may pass through friendly units,
+and if no empty 2-step hex is reachable the retreat continues in the
+allowed directions through friendly units until an empty hex — longer
+than 2 steps if needed; eliminated only if no empty hex is reachable.
+Implemented in engine/UI/AI (`retreatSafe` uses the same options).
+All balance numbers above predate this and are superseded; see the
+Russian-AI tuning rerun below.
+
+## Russian AI deeper tuning (2026-12-14, retreat-through-friendly rule)
+
+Simon hypotheses: (1) better setup search, (2) conservative early ->
+aggressive after a few turns, (3) sometimes bypass the fortifications.
+Screening 60 paired games/config, seeds from 30000, setup search both
+sides, Swedish unchanged. Score = RU wins + half draws.
+
+| Config | RU | SE | Draw | Score |
+|---|---|---|---|---|
+| base (tempo 1.2 const) | 20 | 29 | 11 | 0.425 |
+| setup: correct-opp eval + structured candidates | 20 | 24 | 16 | 0.467 |
+| setup: + local search | 19 | 26 | 15 | 0.442 (2.8x slower) |
+| schedule tempo 1.0 (t1-3) -> 1.6 (t4+) | 19 | 21 | 20 | 0.483 |
+| threshold schedule only | 16 | 23 | 21 | 0.442 |
+| fort bypass path distance fortW=2 | 15 | 20 | 25 | 0.458 |
+| fort bypass fortW=4 | 18 | 18 | 24 | 0.500 |
+| schedule + fortW=4 | 20 | 14 | 26 | 0.550 |
+| schedule + fortW=2 | 24 | 8 | 28 | 0.633 |
+| schedule + setup improvements | 20 | 17 | 23 | 0.525 |
+| all three | 15 | 19 | 26 | 0.467 |
+
+Wider setup search (24 candidates) showed no gain in pre-clarification
+screening (0.450 vs 0.458); local search is slow and no better.
+Correct-opponent setup evaluation + structured candidates help alone
+but combine poorly with the schedule/fort changes, so they stay
+available as knobs, default off.
+
+Held-out validation, 240 games, seeds from 50000, setup search both:
+
+| Config | RU | SE | Draw | Score |
+|---|---|---|---|---|
+| base | 91 (37.9%) | 108 | 41 | 0.465 |
+| schedule + fortW=4 | 78 (32.5%) | 53 | 109 | 0.552 |
+| schedule + setup improvements | 83 (34.6%) | 88 | 69 | 0.490 |
+| schedule + fortW=2 | 88 (36.7%) | 55 | 97 | 0.569 |
+
+Adopted as Russian defaults: tempo schedule 1.0 (turns 1-3) -> 1.6
+(turn 4+), fortW=2 path distance. Reading: hypotheses 2+3 work
+together — the Russians stop bleeding units against the forts early,
+then push after the night reinforcements. Russian wins are roughly
+unchanged (36.7% vs 37.9%) but Swedish wins halve (45% -> 23%),
+converted mostly to draws: the Russian AI now rarely loses, but
+still takes Salmi only about a third of the time.

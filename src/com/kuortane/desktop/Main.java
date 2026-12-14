@@ -247,11 +247,12 @@ public final class Main extends JFrame{
   }finally{refreshing=false;}
  }
  final class BoardPanel extends JPanel{
-  BufferedImage map;final Map<String,BufferedImage> counters=new HashMap<>();
+  BufferedImage map,turnMarker;final Map<String,BufferedImage> counters=new HashMap<>();
   BoardPanel(){
    setPreferredSize(new Dimension(1050,640));setBackground(new Color(240,240,230));
    try{
     map=ImageIO.read(new File("assets/map.png"));
+    turnMarker=ImageIO.read(new File("assets/game_turn.png"));
     for(String n:new String[]{"ru_line","ru_jaeger","ru_cavalry","ru_artillery","se_brigade","se_regiment","se_militia","se_artillery"})
      counters.put(n,ImageIO.read(new File("assets/"+n+".png")));
    }catch(Exception ex){ex.printStackTrace();}
@@ -324,6 +325,14 @@ public final class Main extends JFrame{
     if(u.advancing){g.setColor(Color.YELLOW);g.fillRect(x,y-14,74,14);g.setColor(Color.BLACK);
      g.setFont(new Font(Font.SANS_SERIF,Font.BOLD,10));g.drawString("ADVANCE",x+3,y-3);}
     if(u.fired||u.moved){g.setColor(new Color(0,0,0,90));g.fillRect(x,y+hh-12,w,12);}
+   }
+   // game-turn marker on the printed track below the map:
+   // boxes 1,2,3,Night,4,5,6 are 50px wide from x=0, y=470..510 (map raster)
+   {
+    int idx=engine.night?3:engine.turn<=3?engine.turn-1:engine.turn; // 1,2,3 -> 0,1,2; Night 3; 4,5,6 -> 4,5,6
+    int bx=(int)((idx*50+24)*s),by=(int)(472*s),bw=(int)(24*s);
+    if(turnMarker!=null)g.drawImage(turnMarker,bx,by,bw,bw,null);
+    else{g.setColor(Color.RED);g.fillOval(bx,by,bw,bw);}
    }
    if(pendingRetreatOptions!=null)
     for(var o:pendingRetreatOptions)hexPoly(g,o.dest(),null,Color.MAGENTA);

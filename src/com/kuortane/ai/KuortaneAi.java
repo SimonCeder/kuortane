@@ -5,12 +5,29 @@ public final class KuortaneAi{
  public enum Difficulty{ NORMAL,HARD }
  public final Difficulty diff; public Evaluator eval=new Evaluator();
  // Russian tuning defaults (correct 95-hex board); Swedish keeps base weights.
+ // Phase schedule + fort bypass validated 2026-12-14 (docs/BALANCE.md):
+ // tempo 1.0 turns 1-3, 1.6 from turn 4; terrain-weighted Salmi path
+ // distance with fortification entry cost 1+2.
  public static final double RUSSIAN_TEMPO=1.2;
  public Side side;
- public KuortaneAi forSide(Side s){side=s;if(s==Side.RUSSIAN){eval.tempo=RUSSIAN_TEMPO;eval.spearW=2.0;eval.countEarly=16;}return this;}
+ public KuortaneAi forSide(Side s){side=s;if(s==Side.RUSSIAN){
+  eval.tempo=RUSSIAN_TEMPO;eval.spearW=2.0;eval.countEarly=16;
+  eval.scheduleTurn=4;eval.tempoEarly=1.0;eval.tempoLate=1.6;eval.fortW=2.0;
+ }return this;}
  final Random rng; public boolean heuristicSetupOnly=false;
  public double markThresh=0.3, advanceThresh=0.2; // aggression thresholds
+ // Phase schedule for thresholds: before threshTurn add threshEarlyDelta
+ // (positive = more conservative), from threshTurn add threshLateDelta
+ // (negative = more aggressive). threshTurn=0 disables.
+ public int threshTurn=0; public double threshEarlyDelta=0, threshLateDelta=0;
+ double threshDelta(Engine e){return threshTurn>0?(e.turn<threshTurn?threshEarlyDelta:threshLateDelta):0;}
  public int setupCandidates=0, setupGames=0; // 0 = difficulty default
+ // Setup-search improvements (all default off = baseline 10x2 / Hard 16x3):
+ public boolean setupWide=false;       // 24 candidates instead of 10
+ public boolean setupTwoStage=false;   // screen wide, re-evaluate top 5 with more games
+ public boolean setupLocal=false;      // local-search swaps around the best candidate
+ public boolean setupCorrectOpp=false; // sim opponent uses its own side's eval defaults
+ public boolean setupStructured=false; // add structured candidates (flank/centre/artillery variants)
  public KuortaneAi(Difficulty d,long seed){diff=d;rng=new Random(seed);}
  public KuortaneAi(Difficulty d,long seed,double tempo){this(d,seed);eval.tempo=tempo;}
 
@@ -80,43 +97,109 @@ public final class KuortaneAi{
   return s;
  }
  Map<Integer,Hex> searchSetup(Engine e,Side side){
-  int candidates=setupCandidates>0?setupCandidates:(diff==Difficulty.HARD?16:10);
+  int candidates=setupCandidates>0?setupCandidates:(diff==Difficulty.HARD?16:setupWide||setupTwoStage?24:10);
   int games=setupGames>0?setupGames:(diff==Difficulty.HARD?3:2);
-  Map<Integer,Hex> best=null;double bestScore=-1e18;
+  List<Map<Integer,Hex>> cands=new ArrayList<>();
   Set<String> seen=new HashSet<>();
   for(int i=0;i<candidates;i++){
    Random r=new Random(rng.nextLong());
    Map<Integer,Hex> cand;
    if(i==0)cand=heuristicSetup(e,side,new Random(42));
+   else if(setupStructured&&i<=6)cand=structuredSetup(e,side,i,r);
    else{
     cand=heuristicSetup(e,side,r);
-    // random swaps for diversity
     List<Integer> ids=new ArrayList<>(cand.keySet());
     for(int k=0;k<3;k++){int a=ids.get(r.nextInt(ids.size())),b=ids.get(r.nextInt(ids.size()));
      Hex tmp=cand.get(a);cand.put(a,cand.get(b));cand.put(b,tmp);}
    }
-   if(!seen.add(cand.toString()))continue;
-   double total=0;
-   for(int g=0;g<games;g++){
-    Engine sim=e.copy();
-    for(var en:cand.entrySet())sim.placeSetup(en.getKey(),en.getValue());
-    // complete opponent setup heuristically if needed
-    KuortaneAi opp=new KuortaneAi(Difficulty.NORMAL,1000+g);opp.eval=eval.copy();opp.markThresh=markThresh;opp.advanceThresh=advanceThresh;opp.heuristicSetupOnly=true;
-    KuortaneAi self=new KuortaneAi(Difficulty.NORMAL,2000+g);self.eval=eval.copy();self.markThresh=markThresh;self.advanceThresh=advanceThresh;self.heuristicSetupOnly=true;
-    int guard=0;
-    while(sim.phase!=Phase.GAME_OVER&&guard++<300){
-     Side actor=sim.phase==Phase.SETUP_RUSSIAN?Side.RUSSIAN:sim.phase==Phase.SETUP_SWEDISH?Side.SWEDISH:
-       sim.phase==Phase.REACTION_FIRE?sim.active.other():sim.active;
-     (actor==side?self:opp).act(sim);
-     if(sim.phase!=Phase.GAME_OVER&&sim.phase!=Phase.SETUP_RUSSIAN&&sim.phase!=Phase.SETUP_SWEDISH)sim.endPhase();
-    }
-    double s=eval.forSide(sim,side);
-    if(sim.winner==side)s+=500;else if(sim.winner!=null)s-=500;else if(sim.draw)s+=(side==Side.RUSSIAN?-80:80);
-    total+=s;
+   if(seen.add(cand.toString()))cands.add(cand);
+  }
+  Map<Map<Integer,Hex>,Double> scores=new LinkedHashMap<>();
+  for(var cand:cands)scores.put(cand,evaluateSetup(e,side,cand,games,0));
+  if(setupTwoStage){
+   var ranked=new ArrayList<>(scores.entrySet());
+   ranked.sort((a,b)->Double.compare(b.getValue(),a.getValue()));
+   for(int i=0;i<Math.min(5,ranked.size());i++){
+    var cand=ranked.get(i).getKey();
+    scores.put(cand,scores.get(cand)+evaluateSetup(e,side,cand,6,100));
    }
-   if(total>bestScore){bestScore=total;best=cand;}
+  }
+  Map<Integer,Hex> best=null;double bestScore=-1e18;
+  for(var en:scores.entrySet())if(en.getValue()>bestScore){bestScore=en.getValue();best=en.getKey();}
+  if(setupLocal){
+   // hill-climb: single-swap neighbours of the incumbent, 2 rounds
+   for(int round=0;round<2;round++){
+    List<Integer> ids=new ArrayList<>(best.keySet());
+    boolean improved=false;
+    for(int t=0;t<12;t++){
+     Random r=new Random(rng.nextLong());
+     Map<Integer,Hex> cand=new LinkedHashMap<>(best);
+     int a=ids.get(r.nextInt(ids.size())),b=ids.get(r.nextInt(ids.size()));
+     if(a==b)continue;
+     Hex tmp=cand.get(a);cand.put(a,cand.get(b));cand.put(b,tmp);
+     if(!seen.add(cand.toString()))continue;
+     double sc=evaluateSetup(e,side,cand,games,200+round*50+t);
+     // compare on same seed block as a fresh incumbent evaluation
+     double inc=evaluateSetup(e,side,best,games,200+round*50+t);
+     if(sc>inc){best=cand;bestScore=sc;improved=true;}
+    }
+    if(!improved)break;
+   }
   }
   return best;
+ }
+ // Structured candidates: deterministic variants of the heuristic setup.
+ // 1 cavalry north, 2 cavalry south, 3 artillery forward, 4 artillery back,
+ // 5 fast units forward, 6 morale-3 units forward (Russian pool is a
+ // permutation of 9 hexes; for Swedish this reorders within chosen hexes).
+ Map<Integer,Hex> structuredSetup(Engine e,Side side,int variant,Random r){
+  Map<Integer,Hex> cand=heuristicSetup(e,side,new Random(42));
+  List<Integer> ids=new ArrayList<>(cand.keySet());
+  java.util.function.ToDoubleFunction<Unit> key=u->switch(variant){
+   case 1->u.kind==UnitKind.CAVALRY?-100:0;
+   case 2->u.kind==UnitKind.CAVALRY?100:0;
+   case 3->u.kind==UnitKind.ARTILLERY?-100:0;
+   case 4->u.kind==UnitKind.ARTILLERY?100:0;
+   case 5->-u.move*10;
+   default->-u.morale*10;};
+  // sort units by key, hexes by row (north first) or Salmi distance
+  List<Unit> units=new ArrayList<>();for(int id:ids)units.add(e.unit(id));
+  units.sort(Comparator.comparingDouble(key::applyAsDouble));
+  List<Hex> hexes=new ArrayList<>(cand.values());
+  if(variant<=2)hexes.sort(Comparator.comparingInt(Hex::r).thenComparingInt(Hex::q));
+  else hexes.sort(Comparator.comparingInt(h->h.distance(GameMap.SALMI)));
+  Map<Integer,Hex> out=new LinkedHashMap<>();
+  for(int i=0;i<units.size();i++)out.put(units.get(i).id,hexes.get(i));
+  return out;
+ }
+ double evaluateSetup(Engine e,Side side,Map<Integer,Hex> cand,int games,int seedBlock){
+  double total=0;
+  for(int g=0;g<games;g++){
+   Engine sim=e.copy();sim.quiet=true;
+   for(var en:cand.entrySet())sim.placeSetup(en.getKey(),en.getValue());
+   KuortaneAi opp=new KuortaneAi(Difficulty.NORMAL,1000+seedBlock+g);
+   KuortaneAi self=new KuortaneAi(Difficulty.NORMAL,2000+seedBlock+g);
+   if(setupCorrectOpp){
+    // each sim AI uses its own side's defaults (Russian tuned / Swedish base)
+    self.forSide(side);opp.forSide(side.other());
+    if(side==Side.RUSSIAN)self.eval=eval.copy(); // keep experiment knobs on Russian
+   }else{opp.eval=eval.copy();self.eval=eval.copy();}
+   opp.markThresh=markThresh;opp.advanceThresh=advanceThresh;opp.heuristicSetupOnly=true;
+   self.markThresh=markThresh;self.advanceThresh=advanceThresh;self.heuristicSetupOnly=true;
+   // experiment knobs that are Russian-strategy, not eval: thresholds schedule
+   if(side==Side.RUSSIAN){self.threshTurn=threshTurn;self.threshEarlyDelta=threshEarlyDelta;self.threshLateDelta=threshLateDelta;}
+   int guard=0;
+   while(sim.phase!=Phase.GAME_OVER&&guard++<300){
+    Side actor=sim.phase==Phase.SETUP_RUSSIAN?Side.RUSSIAN:sim.phase==Phase.SETUP_SWEDISH?Side.SWEDISH:
+      sim.phase==Phase.REACTION_FIRE?sim.active.other():sim.active;
+    (actor==side?self:opp).act(sim);
+    if(sim.phase!=Phase.GAME_OVER&&sim.phase!=Phase.SETUP_RUSSIAN&&sim.phase!=Phase.SETUP_SWEDISH)sim.endPhase();
+   }
+   double s=eval.forSide(sim,side);
+   if(sim.winner==side)s+=500;else if(sim.winner!=null)s-=500;else if(sim.draw)s+=(side==Side.RUSSIAN?-80:80);
+   total+=s;
+  }
+  return total;
  }
  // ---------- fire ----------
  void doFire(Engine e){
@@ -214,7 +297,7 @@ public final class KuortaneAi{
     double s=expectedMelee(c2,e.active);
     best=Math.max(best,s);
    }
-   if(best>base+markThresh)e.toggleAdvancing(u.id);
+   if(best>base+markThresh+threshDelta(e))e.toggleAdvancing(u.id);
   }
  }
  double expectedMelee(Engine e,Side perspective){
@@ -238,7 +321,7 @@ public final class KuortaneAi{
   for(Unit u:new ArrayList<>(e.onMap(e.active))){
    if(e.phase==Phase.GAME_OVER)return;
    Unit cur=e.unit(u.id);if(cur.hex==null||cur.advanced)continue;
-   double base=eval.forSide(e,e.active);Hex best=null;double bs=base+advanceThresh;
+   double base=eval.forSide(e,e.active);Hex best=null;double bs=base+advanceThresh+threshDelta(e);
    for(Hex dest:e.advanceDestinations(cur)){
     Engine c=e.copy();installRetreatChooser(c);
     try{c.advance(cur.id,dest);}catch(Exception ex){continue;}

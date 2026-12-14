@@ -194,20 +194,32 @@ public final class SelfTest{
   ok(seenOpts.size()>=2,"multiple retreat options, got "+seenOpts);
   ok(rvictim.hex!=null&&rvictim.hex.equals(seenOpts.get(seenOpts.size()-1)),
    "retreat chooser pick applied, got "+rvictim.hex);
-  // No partial retreat (Simon ruling #9): exact 2-step destinations
-  // blocked, 1-step hexes empty -> eliminated (off-map), no choice offered.
+  // Retreat through friendly units (Simon clarification): all exact
+  // 2-step hexes friendly-occupied -> retreat continues beyond 2 steps
+  // through them to an empty hex; not eliminated, no partial retreat.
   Engine ro2=setupGame();Unit rv2=ro2.unit(11);rv2.hex=new Hex(6,3);
   for(Unit u:ro2.units)if(u!=rv2)u.hex=null;
   Unit ra2=ro2.unit(0);ra2.hex=new Hex(7,3);
   ro2.unit(12).hex=new Hex(4,2);ro2.unit(14).hex=new Hex(4,3);ro2.unit(15).hex=new Hex(4,4);
   ro2.phase=Phase.FIRE;ro2.active=Side.RUSSIAN;ra2.fired=false;
-  boolean[] chooserCalled={false};
-  ro2.retreatChooser=(eng,u,exact,shorter)->{chooserCalled[0]=true;return exact.isEmpty()?null:exact.get(0);};
+  ro2.retreatChooser=(eng,u,exact,shorter)->exact.get(0);
   ro2.scriptDice(6);ro2.fire(List.of(0),11); // diff -2 die6 DR
-  ok(rv2.hex==null,"cannot retreat 2 steps -> eliminated/off-map, got "+rv2.hex);
-  ok(ro2.lastRetreatOptions.isEmpty(),"no partial retreat options offered");
+  ok(rv2.hex!=null&&rv2.hex.q()==3,"retreat through friendly beyond 2 steps, got "+rv2.hex);
+  ok(!ro2.lastRetreatOptions.isEmpty()&&ro2.lastRetreatOptions.stream().allMatch(o->o.path().size()==4),
+   "extended retreat paths are 3 steps: "+ro2.lastRetreatOptions);
+  ok(ro2.retreatSafe(rv2),"retreatSafe sees extended retreat");
+  // No reachable empty hex at all -> eliminated (off-map), no choice.
+  Engine ro3=setupGame();Unit rv3=ro3.unit(11);rv3.hex=new Hex(1,3);
+  for(Unit u:ro3.units)if(u!=rv3)u.hex=null;
+  Unit ra3=ro3.unit(0);ra3.hex=new Hex(2,3);
+  ro3.phase=Phase.FIRE;ro3.active=Side.RUSSIAN;ra3.fired=false;
+  boolean[] chooserCalled={false};
+  ro3.retreatChooser=(eng,u,exact,shorter)->{chooserCalled[0]=true;return exact.isEmpty()?null:exact.get(0);};
+  ro3.scriptDice(6);ro3.fire(List.of(0),11);
+  ok(rv3.hex==null,"no retreat hex -> eliminated/off-map, got "+rv3.hex);
+  ok(ro3.lastRetreatOptions.isEmpty(),"no retreat options offered when impossible");
   ok(!chooserCalled[0],"no retreat choice when elimination is forced");
-  ok(ro2.log.stream().anyMatch(l->l.contains("eliminated")),"elimination logged");
+  ok(ro3.log.stream().anyMatch(l->l.contains("eliminated")),"elimination logged");
   System.out.println("SelfTest "+checks+" checks PASS");
  }
 }

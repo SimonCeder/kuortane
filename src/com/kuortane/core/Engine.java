@@ -13,6 +13,7 @@ public final class Engine{
  final Random rng; final Deque<Integer> scripted=new ArrayDeque<>();
  int nightRussianAllowance=0; int nightEnteredRussian=0;
  // pending melee pairs attackerId -> defenderId
+ public boolean quiet=false; // sims: skip log strings
  public final Map<Integer,Integer> pendingMelee=new LinkedHashMap<>();
  public interface RetreatChooser{ Hex choose(Engine e,Unit u,List<Hex> exact,List<Hex> shorter); }
  public RetreatChooser retreatChooser=null;
@@ -41,7 +42,7 @@ public final class Engine{
   for(Unit u:units)e.units.add(u.copy());
   e.phase=phase;e.active=active;e.turn=turn;e.night=night;e.winner=winner;e.draw=draw;
   if(log.size()<200)e.log.addAll(log);e.nightRussianAllowance=nightRussianAllowance;e.nightEnteredRussian=nightEnteredRussian;
-  e.pendingMelee.putAll(pendingMelee);e.scripted.addAll(scripted);return e;
+  e.quiet=quiet;e.pendingMelee.putAll(pendingMelee);e.scripted.addAll(scripted);return e;
  }
  public void scriptDice(int... d){for(int x:d)scripted.add(x);}
  int roll(){return scripted.isEmpty()?1+rng.nextInt(6):scripted.removeFirst();}
@@ -50,7 +51,7 @@ public final class Engine{
  public List<Unit> offMap(Side s){List<Unit> o=new ArrayList<>();for(Unit u:units)if(u.side==s&&u.hex==null)o.add(u);return o;}
  public Unit at(Hex h){for(Unit u:units)if(h.equals(u.hex))return u;return null;}
  public List<Unit> allAt(Hex h){List<Unit> o=new ArrayList<>();for(Unit u:units)if(h.equals(u.hex))o.add(u);return o;}
- void say(String s){log.add(s);}
+ void say(String s){if(!quiet)log.add(s);}
  void checkVictory(){
   // Simon's ruling: Russians must first win the melee and take Salmi.
   // Advancing into an occupied Salmi does not win; victory requires a
@@ -287,17 +288,27 @@ public final class Engine{
   checkVictory();return res;
  }
  // ---------- Retreat ----------
- void retreat(Unit u,Unit meleeOpponent){
-  Hex from=u.hex;if(from==null)return;
+ // Legal retreat destinations (Simon ruling 2026-12-14, clarified):
+ // 2 steps in the allowed directions, passing through friendly units.
+ // If every 2-step hex is friendly-occupied (or blocked), the retreat
+ // continues in the allowed directions through friendly units until an
+ // empty hex is reached — it may be longer than 2 steps. Longer options
+ // are offered only when no exact 2-step empty hex exists ("if needed").
+ // No reachable empty hex: eliminated (off-map).
+ public List<RetreatOption> retreatOptions(Unit u,Unit meleeOpponent){
+  Hex from=u.hex;if(from==null)return List.of();
   int[] dirs=u.side==Side.RUSSIAN?new int[]{1,2}:new int[]{5,4}; // NE,SE / NW,SW
-  // BFS paths up to 2 steps in retreat directions only, keeping parents
-  // so the UI can draw a concrete path to each legal destination.
   record Node(Hex h,int steps){}
-  List<RetreatOption> exact=new ArrayList<>();
+  List<RetreatOption> exact=new ArrayList<>(),extended=new ArrayList<>();
   Map<Hex,Hex> parent=new HashMap<>();
   Queue<Node> q=new ArrayDeque<>();q.add(new Node(from,0));
   Set<Hex> seen=new HashSet<>(Set.of(from));
-  while(!q.isEmpty()){Node n=q.poll();if(n.steps()==2)continue;
+  while(!q.isEmpty()){Node n=q.poll();
+   // expand: always before 2 steps; beyond 2 only through friendly units
+   Unit here=n.steps()==0?null:at(n.h());
+   boolean throughFriendly=here!=null&&here.side==u.side;
+   if(n.steps()>=2&&!throughFriendly)continue;
+   if(n.steps()>=12)continue;
    for(int d:dirs){Hex nx=n.h().dir(d);
     if(!nx.onMap())continue;
     if(GameMap.terrain(nx)==Terrain.WATER)continue;
@@ -306,27 +317,31 @@ public final class Engine{
     if(occ!=null&&occ.side!=u.side&&occ!=meleeOpponent)continue;
     if(seen.add(nx)){
      parent.put(nx,n.h());
-     if(occ==null&&n.steps()+1==2){
+     int steps=n.steps()+1;
+     if(occ==null&&steps>=2){
       List<Hex> path=new ArrayList<>(List.of(nx));
       for(Hex cur=nx;parent.containsKey(cur);cur=parent.get(cur))path.add(0,parent.get(cur));
-      exact.add(new RetreatOption(nx,List.copyOf(path)));
+      (steps==2?exact:extended).add(new RetreatOption(nx,List.copyOf(path)));
      }
-     q.add(new Node(nx,n.steps()+1));
+     q.add(new Node(nx,steps));
     }
    }
   }
-  // Full two steps or elimination: no partial/shortest-path fallback.
-  List<RetreatOption> options=exact;
+  return exact.isEmpty()?extended:exact;
+ }
+ void retreat(Unit u,Unit meleeOpponent){
+  Hex from=u.hex;if(from==null)return;
+  List<RetreatOption> options=retreatOptions(u,meleeOpponent);
   lastRetreatOptions=List.copyOf(options);
-  List<Hex> exactHex=exact.stream().map(RetreatOption::dest).toList();
+  List<Hex> dests=options.stream().map(RetreatOption::dest).toList();
   Hex dest;
-  if(retreatChooser!=null&&!options.isEmpty())dest=retreatChooser.choose(this,u,exactHex,List.of());
+  if(retreatChooser!=null&&!options.isEmpty())dest=retreatChooser.choose(this,u,dests,List.of());
   else dest=options.isEmpty()?null:options.get(0).dest();
   Hex chosenDest=dest;
   if(dest!=null&&options.stream().noneMatch(o->o.dest().equals(chosenDest)))
    dest=options.isEmpty()?null:options.get(0).dest();
   u.advancing=false;
-  if(dest==null){u.hex=null;say(u.label()+" cannot retreat 2 steps — eliminated (off-map) from "+GameMap.name(from));}
+  if(dest==null){u.hex=null;say(u.label()+" cannot retreat — eliminated (off-map) from "+GameMap.name(from));}
   else{u.hex=dest;say(u.label()+" retreats "+GameMap.name(from)+" → "+GameMap.name(dest));}
  }
  boolean retreatZocBlocked(Hex h,Unit u,Unit meleeOpponent){
@@ -336,13 +351,25 @@ public final class Engine{
  }
  public boolean retreatSafe(Unit u){
   if(u.hex==null)return true;
+  // fast existence check equivalent to !retreatOptions(u,null).isEmpty():
+  // exact 2-step empty hex, else extended through friendly units.
+  Map<Hex,Unit> occ=new HashMap<>();
+  for(Unit x:units)if(x.hex!=null)occ.putIfAbsent(x.hex,x);
   int[] dirs=u.side==Side.RUSSIAN?new int[]{1,2}:new int[]{5,4};
-  for(int d1:dirs){Hex h1=u.hex.dir(d1);
-   if(!h1.onMap()||GameMap.terrain(h1)==Terrain.WATER||retreatZocBlocked(h1,u,null))continue;
-   Unit o1=at(h1);if(o1!=null&&o1.side!=u.side)continue;
-   for(int d2:dirs){Hex h2=h1.dir(d2);
-    if(h2.onMap()&&GameMap.terrain(h2)!=Terrain.WATER&&at(h2)==null&&!retreatZocBlocked(h2,u,null))return true;
-   }
+  java.util.function.Predicate<Hex> enterable=h->{
+   if(!h.onMap()||GameMap.terrain(h)==Terrain.WATER)return false;
+   Unit o=occ.get(h);if(o!=null&&o.side!=u.side)return false;
+   for(Hex n:h.neighbors()){Unit e=occ.get(n);
+    if(e!=null&&e.side!=u.side&&!e.advancing)return false;}
+   return true;};
+  Set<Hex> frontier=new HashSet<>(Set.of(u.hex));
+  for(int step=1;step<=12;step++){
+   Set<Hex> next=new HashSet<>();
+   for(Hex h:frontier)for(int d:dirs){Hex nx=h.dir(d);if(enterable.test(nx))next.add(nx);}
+   if(step>=2)for(Hex h:next)if(!occ.containsKey(h))return true;
+   if(step>=2)next.removeIf(h->!occ.containsKey(h)); // pass only through friendly beyond 2
+   if(next.isEmpty())return false;
+   frontier=next;
   }
   return false;
  }
