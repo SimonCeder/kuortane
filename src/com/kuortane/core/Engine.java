@@ -206,8 +206,12 @@ public final class Engine{
   for(Hex n:u.hex.neighbors()){
    Terrain t=GameMap.terrain(n);if(t==Terrain.WATER)continue;
    if(!marked&&t!=Terrain.CLEAR)continue; // cavalry advance only into clear
-   Unit occ=at(n);
-   if(occ!=null&&occ.side==u.side)continue;
+   // One attacker, one defender: a hex already containing a friendly unit
+   // (including a pending-melee attacker) is illegal, even with an enemy
+   // defender present. Check all occupants, not just at()'s first unit.
+   boolean friendly=false;
+   for(Unit occ:allAt(n))if(occ.side==u.side)friendly=true;
+   if(friendly)continue;
    o.add(n);
   }
   return o;
@@ -216,7 +220,8 @@ public final class Engine{
   if(phase!=Phase.ADVANCE)throw new IllegalStateException("not advance phase");
   Unit u=unit(unitId);
   if(!advanceDestinations(u).contains(dest))throw new IllegalStateException("illegal advance "+dest);
-  Unit occ=at(dest);
+  Unit occ=null;for(Unit o:allAt(dest))if(o.side!=u.side){occ=o;break;}
+  if(occ!=null&&pendingMelee.containsValue(occ.id))throw new IllegalStateException("defender already has an attacker");
   say(u.label()+" advances "+GameMap.name(u.hex)+" → "+GameMap.name(dest));
   u.hex=dest;u.advanced=true;
   if(occ!=null&&occ.side!=u.side)pendingMelee.put(u.id,occ.id);

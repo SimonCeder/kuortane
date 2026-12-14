@@ -99,6 +99,36 @@ public final class SelfTest{
   c.hex=new Hex(6,3);cv.phase=Phase.ADVANCE;cv.active=Side.RUSSIAN;
   ok(cv.advanceDestinations(c).contains(new Hex(5,3)),"cavalry clear advance");
   ok(!cv.advanceDestinations(c).contains(new Hex(5,4)),"cavalry no forest advance unmarked");
+
+  // Nisous Lake is water; ninth Russian setup hex is the (7,1) road hex
+  ok(GameMap.terrain(new Hex(7,2))==Terrain.WATER,"Nisous Lake water");
+  ok(!GameMap.RUSSIAN_SETUP.contains(new Hex(7,2)),"Nisous not setup");
+  ok(GameMap.RUSSIAN_SETUP.contains(new Hex(7,1))&&GameMap.road(new Hex(7,1)),"(7,1) road setup hex");
+  Engine nw=setupGame();Unit nc=nw.unit(8);
+  for(Unit u:nw.units)if(u!=nc)u.hex=null;
+  nc.hex=new Hex(8,2);nw.phase=Phase.MOVE;nw.active=Side.RUSSIAN;nc.moved=false;
+  ok(!nw.moveDestinations(nc).containsKey(new Hex(7,2)),"cannot move into Nisous");
+  // one attacker, one defender: second attacker prohibited, both sides
+  // (regression: at() first-unit bug let Swedes pile on, blocked Russians)
+  for(Side side:new Side[]{Side.RUSSIAN,Side.SWEDISH}){
+   Engine ma=setupGame();
+   int a1=side==Side.RUSSIAN?0:11, a2=side==Side.RUSSIAN?1:12, df=side==Side.RUSSIAN?14:0;
+   for(Unit u:ma.units)if(u.id!=a1&&u.id!=a2&&u.id!=df)u.hex=null;
+   ma.unit(a1).hex=new Hex(5,3);ma.unit(a2).hex=new Hex(4,2);ma.unit(df).hex=new Hex(4,3);
+   if(side==Side.SWEDISH){ma.unit(a1).hex=new Hex(3,3);}
+   ma.phase=Phase.MARK_ADVANCING;ma.active=side;
+   ma.toggleAdvancing(a1);ma.toggleAdvancing(a2);
+   ma.endPhase();ma.endPhase();ok(ma.phase==Phase.ADVANCE,side+" multi-attacker advance phase");
+   ok(ma.advanceDestinations(ma.unit(a1)).contains(new Hex(4,3)),side+" first attacker may advance");
+   ma.advance(a1,new Hex(4,3));
+   ok(!ma.advanceDestinations(ma.unit(a2)).contains(new Hex(4,3)),side+" second attacker prohibited");
+   boolean threw2=false;try{ma.advance(a2,new Hex(4,3));}catch(Exception ex){threw2=true;}
+   ok(threw2,side+" second advance rejected");
+   ok(ma.pendingMelee.size()==1&&ma.pendingMelee.get(a1)==df,side+" exactly one pending melee vs defender");
+   ma.endPhase();ma.scriptDice(3);
+   ma.resolveMelee(a1);
+   ok(ma.pendingMelee.isEmpty(),side+" melee resolved");
+  }
   System.out.println("SelfTest "+checks+" checks PASS");
  }
 }

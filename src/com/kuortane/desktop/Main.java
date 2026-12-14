@@ -140,7 +140,7 @@ public final class Main extends JFrame{
     case MARK_ADVANCING->{Unit u=engine.at(h);if(u!=null){pushUndo();engine.toggleAdvancing(u.id);}}
     case ADVANCE->{
       Unit u=engine.at(h);
-      if(selectedUnit!=null&&(u==null||u.side!=engine.active)){pushUndo();engine.advance(selectedUnit,h);selectedUnit=null;}
+      if(selectedUnit!=null&&engine.advanceDestinations(engine.unit(selectedUnit)).contains(h)){pushUndo();engine.advance(selectedUnit,h);selectedUnit=null;}
       else if(u!=null&&u.side==engine.active)selectedUnit=u.id;
     }
     case MELEE->{
