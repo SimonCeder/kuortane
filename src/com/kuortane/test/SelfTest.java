@@ -161,6 +161,47 @@ public final class SelfTest{
   ea.hex=new Hex(3,5);ev.phase=Phase.ADVANCE;ev.active=Side.RUSSIAN;ea.advancing=true;
   ev.advance(0,GameMap.SALMI);
   ok(ev.winner==Side.RUSSIAN,"advance into empty Salmi wins");
+  // setup selection support: place out of order, move, remove, replace
+  Engine su=new Engine(1);
+  su.placeSetup(10,new Hex(9,0)); // artillery first, chosen from list
+  ok(su.unit(10).hex.equals(new Hex(9,0))&&su.setupPool(Side.RUSSIAN).size()==8,"setup out-of-order place");
+  su.moveSetup(10,new Hex(9,1));
+  ok(su.unit(10).hex.equals(new Hex(9,1)),"setup move placed unit");
+  su.unplaceSetup(10);
+  ok(su.unit(10).hex==null&&su.setupPool(Side.RUSSIAN).size()==9,"setup remove back to pool");
+  su.placeSetup(8,new Hex(10,2)); // cavalry next
+  boolean threw3=false;try{su.moveSetup(8,new Hex(0,0));}catch(Exception ex){threw3=true;}
+  ok(threw3,"setup move to illegal hex rejected");
+  boolean threw4=false;try{su.unplaceSetup(11);}catch(Exception ex){threw4=true;}
+  ok(threw4,"setup remove other side rejected");
+  // retreat options: paths exposed, chooser pick honoured, exact beats shorter
+  Engine ro=setupGame();Unit rvictim=ro.unit(11);rvictim.hex=new Hex(6,3);
+  for(Unit u:ro.units)if(u!=rvictim)u.hex=null;
+  Unit ratt=ro.unit(0);ratt.hex=new Hex(7,3);
+  ro.phase=Phase.FIRE;ro.active=Side.RUSSIAN;ratt.fired=false;
+  List<Hex> seenOpts=new ArrayList<>();
+  ro.retreatChooser=(eng,u,exact,shorter)->{
+   seenOpts.addAll(exact);
+   ok(!eng.lastRetreatOptions.isEmpty(),"retreat options exposed");
+   for(var o:eng.lastRetreatOptions){
+    ok(o.path().size()==3&&o.path().get(0).equals(new Hex(6,3))&&o.path().get(2).equals(o.dest()),
+     "retreat path from..dest "+o.path());
+    ok(o.dest().q()<6,"retreat dest west "+o.dest());
+   }
+   return exact.get(exact.size()-1); // pick last, as a map click would
+  };
+  ro.scriptDice(6);ro.fire(List.of(0),11); // diff -2 die6 DR
+  ok(seenOpts.size()>=2,"multiple retreat options, got "+seenOpts);
+  ok(rvictim.hex!=null&&rvictim.hex.equals(seenOpts.get(seenOpts.size()-1)),
+   "retreat chooser pick applied, got "+rvictim.hex);
+  // chooser returning a shorter (1-step) hex is overridden by exact options
+  Engine ro2=setupGame();Unit rv2=ro2.unit(11);rv2.hex=new Hex(6,3);
+  for(Unit u:ro2.units)if(u!=rv2)u.hex=null;
+  Unit ra2=ro2.unit(0);ra2.hex=new Hex(7,3);
+  ro2.phase=Phase.FIRE;ro2.active=Side.RUSSIAN;ra2.fired=false;
+  ro2.retreatChooser=(eng,u,exact,shorter)->shorter.isEmpty()?exact.get(0):shorter.get(0);
+  ro2.scriptDice(6);ro2.fire(List.of(0),11);
+  ok(rv2.hex!=null&&rv2.hex.distance(new Hex(6,3))==2,"exact 2-step retreat enforced, got "+rv2.hex);
   System.out.println("SelfTest "+checks+" checks PASS");
  }
 }

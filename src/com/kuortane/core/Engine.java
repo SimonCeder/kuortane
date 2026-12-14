@@ -16,6 +16,11 @@ public final class Engine{
  public final Map<Integer,Integer> pendingMelee=new LinkedHashMap<>();
  public interface RetreatChooser{ Hex choose(Engine e,Unit u,List<Hex> exact,List<Hex> shorter); }
  public RetreatChooser retreatChooser=null;
+ // Legal retreat destinations with a concrete path (from..dest), set by
+ // retreat() before the chooser is consulted; exact 2-step options only
+ // when any exist, otherwise the shorter fallbacks. UI highlights these.
+ public record RetreatOption(Hex dest,List<Hex> path){}
+ public List<RetreatOption> lastRetreatOptions=List.of();
 
  public Engine(long seed){rng=new Random(seed);setupUnits();}
  Engine(Random r){rng=r;}
@@ -62,7 +67,7 @@ public final class Engine{
   winner=Side.RUSSIAN;phase=Phase.GAME_OVER;say("Russians take Salmi — Russians win!");
  }
  // ---------- Setup ----------
- public List<Unit> setupPool(Side s){
+ public List<Unit> setupContingent(Side s){
   // initial on-map contingent: first N of each type; off-map reserves are the extras
   List<Unit> o=new ArrayList<>();
   if(s==Side.RUSSIAN){ // 5 line,2 jaeger,1 cav,1 art = ids 0-4,6,7,8,10
@@ -70,6 +75,10 @@ public final class Engine{
   }else{ // 2 brigade,2 regiment,1 militia,1 art = 11,12,14,15,16,18
    for(int id:new int[]{11,12,14,15,16,18})o.add(unit(id));
   }
+  return o;
+ }
+ public List<Unit> setupPool(Side s){
+  List<Unit> o=setupContingent(s);
   o.removeIf(u->u.hex!=null);return o;
  }
  public Set<Hex> setupHexes(Side s){
@@ -86,6 +95,24 @@ public final class Engine{
   u.hex=h;say(u.label()+" sets up at "+GameMap.name(h));
   if(setupPool(Side.RUSSIAN).isEmpty()&&phase==Phase.SETUP_RUSSIAN){phase=Phase.SETUP_SWEDISH;say("Swedish setup");}
   else if(setupPool(Side.SWEDISH).isEmpty()&&phase==Phase.SETUP_SWEDISH){phase=Phase.FIRE;active=Side.RUSSIAN;turn=1;say("Turn 1 — Russian fire");}
+ }
+ void checkSetupUnit(Unit u){
+  Side want=phase==Phase.SETUP_RUSSIAN?Side.RUSSIAN:phase==Phase.SETUP_SWEDISH?Side.SWEDISH:null;
+  if(want==null)throw new IllegalStateException("not setup");
+  if(u.side!=want||!setupContingent(want).contains(u))throw new IllegalStateException("not a setup unit for "+want);
+ }
+ // Reposition an already placed setup unit to another legal empty hex.
+ public void moveSetup(int unitId,Hex h){
+  Unit u=unit(unitId);checkSetupUnit(u);
+  if(u.hex==null)throw new IllegalStateException("not placed yet");
+  if(!setupHexes(u.side).contains(h))throw new IllegalStateException("illegal setup hex "+h);
+  say(u.label()+" setup moved "+GameMap.name(u.hex)+" → "+GameMap.name(h));u.hex=h;
+ }
+ // Take a placed setup unit back into the pool.
+ public void unplaceSetup(int unitId){
+  Unit u=unit(unitId);checkSetupUnit(u);
+  if(u.hex==null)throw new IllegalStateException("not placed");
+  say(u.label()+" taken back from "+GameMap.name(u.hex));u.hex=null;
  }
  // ---------- Fire ----------
  public boolean inRange(Unit a,Unit d){
@@ -262,29 +289,42 @@ public final class Engine{
  void retreat(Unit u,Unit meleeOpponent){
   Hex from=u.hex;if(from==null)return;
   int[] dirs=u.side==Side.RUSSIAN?new int[]{1,2}:new int[]{5,4}; // NE,SE / NW,SW
-  // BFS paths up to 2 steps in retreat directions only
+  // BFS paths up to 2 steps in retreat directions only, keeping parents
+  // so the UI can draw a concrete path to each legal destination.
   record Node(Hex h,int steps){}
-  List<Hex> exact=new ArrayList<>(),shorter=new ArrayList<>();
+  List<RetreatOption> exact=new ArrayList<>(),shorter=new ArrayList<>();
+  Map<Hex,Hex> parent=new HashMap<>();
   Queue<Node> q=new ArrayDeque<>();q.add(new Node(from,0));
   Set<Hex> seen=new HashSet<>(Set.of(from));
-  boolean canExit=false;
   while(!q.isEmpty()){Node n=q.poll();if(n.steps()==2)continue;
    for(int d:dirs){Hex nx=n.h().dir(d);
-    if(!nx.onMap()){canExit=true;continue;}
+    if(!nx.onMap())continue;
     if(GameMap.terrain(nx)==Terrain.WATER)continue;
     if(retreatZocBlocked(nx,u,meleeOpponent))continue;
     Unit occ=at(nx);
     if(occ!=null&&occ.side!=u.side&&occ!=meleeOpponent)continue;
     if(seen.add(nx)){
-     if(occ==null){if(n.steps()+1==2)exact.add(nx);else shorter.add(nx);}
+     parent.put(nx,n.h());
+     if(occ==null){
+      List<Hex> path=new ArrayList<>(List.of(nx));
+      for(Hex cur=nx;parent.containsKey(cur);cur=parent.get(cur))path.add(0,parent.get(cur));
+      (n.steps()+1==2?exact:shorter).add(new RetreatOption(nx,List.copyOf(path)));
+     }
      q.add(new Node(nx,n.steps()+1));
     }
    }
   }
+  // Exactly two steps when reachable; shorter only as fallback.
+  List<RetreatOption> options=!exact.isEmpty()?exact:shorter;
+  lastRetreatOptions=List.copyOf(options);
+  List<Hex> exactHex=exact.stream().map(RetreatOption::dest).toList();
+  List<Hex> shorterHex=shorter.stream().map(RetreatOption::dest).toList();
   Hex dest;
-  if(retreatChooser!=null&&(!exact.isEmpty()||!shorter.isEmpty()))dest=retreatChooser.choose(this,u,exact,shorter);
-  else dest=!exact.isEmpty()?exact.get(0):(!shorter.isEmpty()?shorter.get(0):null);
-  if(dest!=null&&!exact.contains(dest)&&!shorter.contains(dest))dest=exact.isEmpty()?null:exact.get(0);
+  if(retreatChooser!=null&&!options.isEmpty())dest=retreatChooser.choose(this,u,exactHex,shorterHex);
+  else dest=options.isEmpty()?null:options.get(0).dest();
+  Hex chosenDest=dest;
+  if(dest!=null&&options.stream().noneMatch(o->o.dest().equals(chosenDest)))
+   dest=options.isEmpty()?null:options.get(0).dest();
   u.advancing=false;
   if(dest==null){u.hex=null;say(u.label()+" retreats off-map from "+GameMap.name(from));}
   else{u.hex=dest;say(u.label()+" retreats "+GameMap.name(from)+" → "+GameMap.name(dest));}
