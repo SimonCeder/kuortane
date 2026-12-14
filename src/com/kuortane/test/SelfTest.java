@@ -174,7 +174,7 @@ public final class SelfTest{
   ok(threw3,"setup move to illegal hex rejected");
   boolean threw4=false;try{su.unplaceSetup(11);}catch(Exception ex){threw4=true;}
   ok(threw4,"setup remove other side rejected");
-  // retreat options: paths exposed, chooser pick honoured, exact beats shorter
+  // retreat options: paths exposed, chooser pick honoured, full 2 steps only
   Engine ro=setupGame();Unit rvictim=ro.unit(11);rvictim.hex=new Hex(6,3);
   for(Unit u:ro.units)if(u!=rvictim)u.hex=null;
   Unit ratt=ro.unit(0);ratt.hex=new Hex(7,3);
@@ -194,14 +194,20 @@ public final class SelfTest{
   ok(seenOpts.size()>=2,"multiple retreat options, got "+seenOpts);
   ok(rvictim.hex!=null&&rvictim.hex.equals(seenOpts.get(seenOpts.size()-1)),
    "retreat chooser pick applied, got "+rvictim.hex);
-  // chooser returning a shorter (1-step) hex is overridden by exact options
+  // No partial retreat (Simon ruling #9): exact 2-step destinations
+  // blocked, 1-step hexes empty -> eliminated (off-map), no choice offered.
   Engine ro2=setupGame();Unit rv2=ro2.unit(11);rv2.hex=new Hex(6,3);
   for(Unit u:ro2.units)if(u!=rv2)u.hex=null;
   Unit ra2=ro2.unit(0);ra2.hex=new Hex(7,3);
+  ro2.unit(12).hex=new Hex(4,2);ro2.unit(14).hex=new Hex(4,3);ro2.unit(15).hex=new Hex(4,4);
   ro2.phase=Phase.FIRE;ro2.active=Side.RUSSIAN;ra2.fired=false;
-  ro2.retreatChooser=(eng,u,exact,shorter)->shorter.isEmpty()?exact.get(0):shorter.get(0);
-  ro2.scriptDice(6);ro2.fire(List.of(0),11);
-  ok(rv2.hex!=null&&rv2.hex.distance(new Hex(6,3))==2,"exact 2-step retreat enforced, got "+rv2.hex);
+  boolean[] chooserCalled={false};
+  ro2.retreatChooser=(eng,u,exact,shorter)->{chooserCalled[0]=true;return exact.isEmpty()?null:exact.get(0);};
+  ro2.scriptDice(6);ro2.fire(List.of(0),11); // diff -2 die6 DR
+  ok(rv2.hex==null,"cannot retreat 2 steps -> eliminated/off-map, got "+rv2.hex);
+  ok(ro2.lastRetreatOptions.isEmpty(),"no partial retreat options offered");
+  ok(!chooserCalled[0],"no retreat choice when elimination is forced");
+  ok(ro2.log.stream().anyMatch(l->l.contains("eliminated")),"elimination logged");
   System.out.println("SelfTest "+checks+" checks PASS");
  }
 }

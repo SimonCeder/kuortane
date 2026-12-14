@@ -18,7 +18,8 @@ public final class Engine{
  public RetreatChooser retreatChooser=null;
  // Legal retreat destinations with a concrete path (from..dest), set by
  // retreat() before the chooser is consulted; exact 2-step options only
- // when any exist, otherwise the shorter fallbacks. UI highlights these.
+ // only (Simon ruling QUESTIONS #9: no partial retreat; a unit that
+ // cannot retreat the full 2 steps is eliminated/off-map).
  public record RetreatOption(Hex dest,List<Hex> path){}
  public List<RetreatOption> lastRetreatOptions=List.of();
 
@@ -292,7 +293,7 @@ public final class Engine{
   // BFS paths up to 2 steps in retreat directions only, keeping parents
   // so the UI can draw a concrete path to each legal destination.
   record Node(Hex h,int steps){}
-  List<RetreatOption> exact=new ArrayList<>(),shorter=new ArrayList<>();
+  List<RetreatOption> exact=new ArrayList<>();
   Map<Hex,Hex> parent=new HashMap<>();
   Queue<Node> q=new ArrayDeque<>();q.add(new Node(from,0));
   Set<Hex> seen=new HashSet<>(Set.of(from));
@@ -305,28 +306,27 @@ public final class Engine{
     if(occ!=null&&occ.side!=u.side&&occ!=meleeOpponent)continue;
     if(seen.add(nx)){
      parent.put(nx,n.h());
-     if(occ==null){
+     if(occ==null&&n.steps()+1==2){
       List<Hex> path=new ArrayList<>(List.of(nx));
       for(Hex cur=nx;parent.containsKey(cur);cur=parent.get(cur))path.add(0,parent.get(cur));
-      (n.steps()+1==2?exact:shorter).add(new RetreatOption(nx,List.copyOf(path)));
+      exact.add(new RetreatOption(nx,List.copyOf(path)));
      }
      q.add(new Node(nx,n.steps()+1));
     }
    }
   }
-  // Exactly two steps when reachable; shorter only as fallback.
-  List<RetreatOption> options=!exact.isEmpty()?exact:shorter;
+  // Full two steps or elimination: no partial/shortest-path fallback.
+  List<RetreatOption> options=exact;
   lastRetreatOptions=List.copyOf(options);
   List<Hex> exactHex=exact.stream().map(RetreatOption::dest).toList();
-  List<Hex> shorterHex=shorter.stream().map(RetreatOption::dest).toList();
   Hex dest;
-  if(retreatChooser!=null&&!options.isEmpty())dest=retreatChooser.choose(this,u,exactHex,shorterHex);
+  if(retreatChooser!=null&&!options.isEmpty())dest=retreatChooser.choose(this,u,exactHex,List.of());
   else dest=options.isEmpty()?null:options.get(0).dest();
   Hex chosenDest=dest;
   if(dest!=null&&options.stream().noneMatch(o->o.dest().equals(chosenDest)))
    dest=options.isEmpty()?null:options.get(0).dest();
   u.advancing=false;
-  if(dest==null){u.hex=null;say(u.label()+" retreats off-map from "+GameMap.name(from));}
+  if(dest==null){u.hex=null;say(u.label()+" cannot retreat 2 steps — eliminated (off-map) from "+GameMap.name(from));}
   else{u.hex=dest;say(u.label()+" retreats "+GameMap.name(from)+" → "+GameMap.name(dest));}
  }
  boolean retreatZocBlocked(Hex h,Unit u,Unit meleeOpponent){

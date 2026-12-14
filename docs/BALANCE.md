@@ -83,3 +83,12 @@ mirror play on the correct board (~37% wins vs ~44% Swedish with
 setup search); the tuning recovers part of the deficit but does
 not flip it. Swedish setup/defence was not weakened — if anything
 its setup search is what makes the Russian attack hard.
+
+## Retreat ruling (2026-12-14)
+
+Simon ruled on QUESTIONS #9: a unit that cannot retreat the full
+2 steps is eliminated (off-map); there is no partial/shortest-path
+retreat fallback. Implemented in the engine and the click-to-retreat
+UI (only full 2-step destinations are selectable). All measurements
+above were taken with the partial-retreat fallback and should be
+re-run before drawing balance conclusions from them.

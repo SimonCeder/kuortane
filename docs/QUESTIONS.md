@@ -25,8 +25,9 @@ Faithful v1; each choice can be revisited after balance testing.
    clarification 2026-12-14). Exactly one pending melee per defender.
 8. **CRT above +2** uses the +2 column.
 9. **Retreat choice** belongs to the retreating unit's owner among legal
-   exact 2-step destinations; shorter only if no exact empty hex, else
-   off-map. Water hexes cannot be retreated into.
+   exact 2-step destinations (Simon ruling 2026-12-14). If the unit
+   cannot retreat the full 2 steps it is eliminated (off-map) — no
+   partial/shortest-path fallback. Water hexes cannot be retreated into.
 10. **Destroyed = off-map**, so day-one losses can return at night
     (all Swedish, half Russian rounded up), per the strategy note.
 11. **Night order** is Russian move/entry, then Swedish.

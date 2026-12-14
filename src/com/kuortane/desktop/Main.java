@@ -92,7 +92,7 @@ public final class Main extends JFrame{
  }
  void installRetreatChooser(){
   engine.retreatChooser=(eng,u,exact,shorter)->{
-   java.util.List<Hex> opts=!exact.isEmpty()?exact:shorter;
+   java.util.List<Hex> opts=exact; // full 2 steps only; none = eliminated
    if(opts.isEmpty())return null;
    if(isAi(u.side)||opts.size()<=1)return opts.get(0);
    // Human: highlight the legal retreat hexes/paths on the board and
