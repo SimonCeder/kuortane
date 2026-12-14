@@ -3,8 +3,14 @@ import com.kuortane.core.*;
 import java.util.*;
 public final class KuortaneAi{
  public enum Difficulty{ NORMAL,HARD }
- public final Difficulty diff; public final Evaluator eval=new Evaluator();
- final Random rng; boolean heuristicSetupOnly=false;
+ public final Difficulty diff; public Evaluator eval=new Evaluator();
+ // Russian tuning defaults (correct 95-hex board); Swedish keeps base weights.
+ public static final double RUSSIAN_TEMPO=1.2;
+ public Side side;
+ public KuortaneAi forSide(Side s){side=s;if(s==Side.RUSSIAN){eval.tempo=RUSSIAN_TEMPO;eval.spearW=2.0;eval.countEarly=16;}return this;}
+ final Random rng; public boolean heuristicSetupOnly=false;
+ public double markThresh=0.3, advanceThresh=0.2; // aggression thresholds
+ public int setupCandidates=0, setupGames=0; // 0 = difficulty default
  public KuortaneAi(Difficulty d,long seed){diff=d;rng=new Random(seed);}
  public KuortaneAi(Difficulty d,long seed,double tempo){this(d,seed);eval.tempo=tempo;}
 
@@ -74,8 +80,8 @@ public final class KuortaneAi{
   return s;
  }
  Map<Integer,Hex> searchSetup(Engine e,Side side){
-  int candidates=diff==Difficulty.HARD?16:10;
-  int games=diff==Difficulty.HARD?3:2;
+  int candidates=setupCandidates>0?setupCandidates:(diff==Difficulty.HARD?16:10);
+  int games=setupGames>0?setupGames:(diff==Difficulty.HARD?3:2);
   Map<Integer,Hex> best=null;double bestScore=-1e18;
   Set<String> seen=new HashSet<>();
   for(int i=0;i<candidates;i++){
@@ -95,8 +101,8 @@ public final class KuortaneAi{
     Engine sim=e.copy();
     for(var en:cand.entrySet())sim.placeSetup(en.getKey(),en.getValue());
     // complete opponent setup heuristically if needed
-    KuortaneAi opp=new KuortaneAi(Difficulty.NORMAL,1000+g,eval.tempo);opp.heuristicSetupOnly=true;
-    KuortaneAi self=new KuortaneAi(Difficulty.NORMAL,2000+g,eval.tempo);self.heuristicSetupOnly=true;
+    KuortaneAi opp=new KuortaneAi(Difficulty.NORMAL,1000+g);opp.eval=eval.copy();opp.markThresh=markThresh;opp.advanceThresh=advanceThresh;opp.heuristicSetupOnly=true;
+    KuortaneAi self=new KuortaneAi(Difficulty.NORMAL,2000+g);self.eval=eval.copy();self.markThresh=markThresh;self.advanceThresh=advanceThresh;self.heuristicSetupOnly=true;
     int guard=0;
     while(sim.phase!=Phase.GAME_OVER&&guard++<300){
      Side actor=sim.phase==Phase.SETUP_RUSSIAN?Side.RUSSIAN:sim.phase==Phase.SETUP_SWEDISH?Side.SWEDISH:
@@ -180,8 +186,8 @@ public final class KuortaneAi{
   }
  }
  double playout(Engine sim,Side perspective,long seed){
-  KuortaneAi a=new KuortaneAi(Difficulty.NORMAL,seed,eval.tempo);a.heuristicSetupOnly=true;
-  KuortaneAi b=new KuortaneAi(Difficulty.NORMAL,seed+1,eval.tempo);b.heuristicSetupOnly=true;
+  KuortaneAi a=new KuortaneAi(Difficulty.NORMAL,seed);a.eval=eval.copy();a.markThresh=markThresh;a.advanceThresh=advanceThresh;a.heuristicSetupOnly=true;
+  KuortaneAi b=new KuortaneAi(Difficulty.NORMAL,seed+1);b.eval=eval.copy();b.markThresh=markThresh;b.advanceThresh=advanceThresh;b.heuristicSetupOnly=true;
   int guard=0;
   // finish current phase first via endPhase in loop structure below
   while(sim.phase!=Phase.GAME_OVER&&guard++<300){
@@ -208,7 +214,7 @@ public final class KuortaneAi{
     double s=expectedMelee(c2,e.active);
     best=Math.max(best,s);
    }
-   if(best>base+0.3)e.toggleAdvancing(u.id);
+   if(best>base+markThresh)e.toggleAdvancing(u.id);
   }
  }
  double expectedMelee(Engine e,Side perspective){
@@ -232,7 +238,7 @@ public final class KuortaneAi{
   for(Unit u:new ArrayList<>(e.onMap(e.active))){
    if(e.phase==Phase.GAME_OVER)return;
    Unit cur=e.unit(u.id);if(cur.hex==null||cur.advanced)continue;
-   double base=eval.forSide(e,e.active);Hex best=null;double bs=base+0.2;
+   double base=eval.forSide(e,e.active);Hex best=null;double bs=base+advanceThresh;
    for(Hex dest:e.advanceDestinations(cur)){
     Engine c=e.copy();installRetreatChooser(c);
     try{c.advance(cur.id,dest);}catch(Exception ex){continue;}

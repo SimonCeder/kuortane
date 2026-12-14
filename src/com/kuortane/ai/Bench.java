@@ -5,7 +5,8 @@ public final class Bench{
   int ru=0,se=0,draw=0;long t0=System.currentTimeMillis();
   for(int g=0;g<games;g++){
    Engine e=new Engine(seed0+g*7919);
-   KuortaneAi ra=new KuortaneAi(ruDiff,seed0+g,tempo),sa=new KuortaneAi(seDiff,seed0+10000+g,tempo);
+   KuortaneAi ra=new KuortaneAi(ruDiff,seed0+g).forSide(Side.RUSSIAN);ra.eval.tempo=tempo;
+   KuortaneAi sa=new KuortaneAi(seDiff,seed0+10000+g).forSide(Side.SWEDISH);
    if(!searchSetup){ra.heuristicSetupOnly=true;sa.heuristicSetupOnly=true;}
    int guard=0;
    while(e.phase!=Phase.GAME_OVER&&guard++<400){
