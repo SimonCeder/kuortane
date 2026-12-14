@@ -46,8 +46,20 @@ public final class Engine{
  public List<Unit> allAt(Hex h){List<Unit> o=new ArrayList<>();for(Unit u:units)if(h.equals(u.hex))o.add(u);return o;}
  void say(String s){log.add(s);}
  void checkVictory(){
-  Unit u=at(GameMap.SALMI);
-  if(u!=null&&u.side==Side.RUSSIAN&&winner==null){winner=Side.RUSSIAN;phase=Phase.GAME_OVER;say("Russian unit in Salmi — Russians win!");}
+  // Simon's ruling: Russians must first win the melee and take Salmi.
+  // Advancing into an occupied Salmi does not win; victory requires a
+  // Russian unit in Salmi with no Swedish defender there and no pending
+  // melee for the hex (i.e. after the defender retreats/is destroyed,
+  // or moving/advancing into an empty Salmi).
+  if(winner!=null)return;
+  boolean russian=false,swedish=false;
+  for(Unit u:allAt(GameMap.SALMI)){if(u.side==Side.RUSSIAN)russian=true;else swedish=true;}
+  if(!russian||swedish)return;
+  for(var e:pendingMelee.entrySet()){
+   Unit atk=unit(e.getKey()),def=unit(e.getValue());
+   if(GameMap.SALMI.equals(atk.hex)||GameMap.SALMI.equals(def.hex))return;
+  }
+  winner=Side.RUSSIAN;phase=Phase.GAME_OVER;say("Russians take Salmi — Russians win!");
  }
  // ---------- Setup ----------
  public List<Unit> setupPool(Side s){
@@ -233,7 +245,7 @@ public final class Engine{
   Integer defId=pendingMelee.remove(attackerId);
   if(defId==null)throw new IllegalStateException("no such melee");
   Unit atk=unit(attackerId),def=unit(defId);
-  if(atk.hex==null||def.hex==null||!atk.hex.equals(def.hex)){say("Melee fizzles (unit gone)");return CrtResult.EX;}
+  if(atk.hex==null||def.hex==null||!atk.hex.equals(def.hex)){say("Melee fizzles (unit gone)");checkVictory();return CrtResult.EX;}
   int diff=meleeDiff(atk,def);int die=roll();CrtResult res=crt(diff,die);
   say("Melee "+atk.label()+" vs "+def.label()+" at "+GameMap.name(def.hex)+": diff "+diff+", die "+die+" → "+res);
   switch(res){

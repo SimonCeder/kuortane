@@ -10,7 +10,7 @@ public final class SelfTest{
   List<Hex> ru=new ArrayList<>(GameMap.RUSSIAN_SETUP);
   var pool=e.setupPool(Side.RUSSIAN);
   for(int i=0;i<pool.size();i++)e.placeSetup(pool.get(i).id,ru.get(i));
-  Hex[] se={new Hex(5,2),new Hex(6,2),new Hex(2,4),new Hex(4,3),new Hex(3,3),new Hex(4,2)};
+  Hex[] se={new Hex(7,3),new Hex(8,3),new Hex(3,6),new Hex(6,3),new Hex(4,3),new Hex(3,4)};
   pool=e.setupPool(Side.SWEDISH);
   for(int i=0;i<pool.size();i++)e.placeSetup(pool.get(i).id,se[i]);
   return e;
@@ -19,10 +19,15 @@ public final class SelfTest{
   // map
   ok(GameMap.RUSSIAN_SETUP.size()==9,"9 Russian setup hexes");
   ok(GameMap.terrain(GameMap.SALMI)==Terrain.VILLAGE,"Salmi village");
-  ok(GameMap.terrain(new Hex(5,2))==Terrain.FORTIFICATION,"fort");
-  ok(GameMap.terrain(new Hex(0,4))==Terrain.WATER,"water");
-  ok(new Hex(5,2).neighbors().contains(new Hex(6,2)),"adjacency");
-  ok(new Hex(2,4).distance(new Hex(7,3))>3,"distance");
+  ok(GameMap.terrain(new Hex(7,3))==Terrain.FORTIFICATION&&GameMap.terrain(new Hex(8,3))==Terrain.FORTIFICATION,"forts");
+  ok(GameMap.terrain(new Hex(0,5))==Terrain.WATER,"water");
+  int hexCount=0;for(int q=0;q<14;q++)for(int r=0;r<7;r++)if(new Hex(q,r).onMap())hexCount++;
+  ok(hexCount==95,"95 hexes, got "+hexCount);
+  ok(GameMap.SWEDISH_SETUP.size()==63,"63 Swedish setup hexes, got "+GameMap.SWEDISH_SETUP.size());
+  ok(GameMap.SWEDISH_SETUP.contains(GameMap.RUONA)&&!GameMap.RUSSIAN_SETUP.contains(GameMap.RUONA),"Ruona Swedish side");
+  ok(GameMap.RUSSIAN_SETUP.stream().allMatch(GameMap::road),"Russian setup all road");
+  ok(new Hex(7,3).neighbors().contains(new Hex(8,3)),"adjacency");
+  ok(GameMap.RUONA.distance(GameMap.SALMI)==7,"Ruona-Salmi 7, got "+GameMap.RUONA.distance(GameMap.SALMI));
   // CRT exact
   ok(Engine.crt(-3,6)==CrtResult.AD,"auto AD");
   ok(Engine.crt(-2,1)==CrtResult.AD&&Engine.crt(2,6)==CrtResult.DD&&Engine.crt(0,3)==CrtResult.EX,"crt corners");
@@ -44,12 +49,12 @@ public final class SelfTest{
   ok(r==CrtResult.AD,"fire diff -3 auto AD (no effect in fire)");
   // artillery range 2 through clear
   Engine a=setupGame();Unit art=a.unit(10),tgt=a.unit(11);
-  art.hex=new Hex(6,3);tgt.hex=new Hex(4,3); // via 5,3 clear
+  art.hex=new Hex(8,4);tgt.hex=new Hex(6,4); // via 7,4 clear
   ok(a.inRange(art,tgt),"artillery 2-hex clear LOS");
   tgt.hex=new Hex(4,2);ok(!a.inRange(art,tgt)||art.hex.distance(tgt.hex)==2,"artillery geometry");
   // movement ZOC + road + terrain cost
   Engine m=setupGame();m.phase=Phase.MOVE;
-  Unit cav=m.unit(8);cav.hex=new Hex(7,3); // Ruona road
+  Unit cav=m.unit(8);cav.hex=GameMap.RUONA;
   var dests=m.moveDestinations(cav);
   ok(!dests.isEmpty(),"cavalry destinations");
   for(Hex h:dests.keySet())ok(GameMap.terrain(h)!=Terrain.WATER,"no water move");
@@ -63,12 +68,12 @@ public final class SelfTest{
   rt.scriptDice(6);rt.fire(List.of(0),11);
   ok(victim.hex==null||victim.hex.q()<6,"Swedish retreats west/off, got "+victim.hex);
   // Russian retreat east
-  Engine rt2=setupGame();Unit rv=rt2.unit(0);rv.hex=new Hex(4,3);
+  Engine rt2=setupGame();Unit rv=rt2.unit(0);rv.hex=new Hex(6,3);
   for(Unit u:rt2.units)if(u!=rv)u.hex=null;
-  Unit sa=rt2.unit(11);sa.hex=new Hex(3,3);rt2.phase=Phase.FIRE;rt2.active=Side.SWEDISH;
+  Unit sa=rt2.unit(11);sa.hex=new Hex(5,3);rt2.phase=Phase.FIRE;rt2.active=Side.SWEDISH;
   // brigade fire2 - morale3 - clear0 = -1 die6 DR
   rt2.scriptDice(6);rt2.fire(List.of(11),0);
-  ok(rv.hex==null||rv.hex.q()>4,"Russian retreats east/off, got "+rv.hex);
+  ok(rv.hex==null||rv.hex.q()>6,"Russian retreats east/off, got "+rv.hex);
   // night + victory flow via phase machine (no actions)
   Engine n=setupGame();
   int guard=0;
@@ -76,9 +81,9 @@ public final class SelfTest{
   ok(n.phase==Phase.GAME_OVER,"game ends");
   ok(n.winner==Side.SWEDISH||n.draw,"no Salmi -> Swedish/draw, winner="+n.winner+" draw="+n.draw);
   // Salmi victory
-  Engine v=setupGame();Unit rus=v.unit(8);rus.hex=new Hex(3,4);v.phase=Phase.MOVE;v.active=Side.RUSSIAN;rus.moved=false;
+  Engine v=setupGame();Unit rus=v.unit(8);rus.hex=new Hex(3,5);v.phase=Phase.MOVE;v.active=Side.RUSSIAN;rus.moved=false;
   // clear Salmi occupant
-  Unit occ=v.at(GameMap.SALMI);if(occ!=null)occ.hex=new Hex(1,3);
+  Unit occ=v.at(GameMap.SALMI);if(occ!=null)occ.hex=new Hex(1,4);
   if(v.moveDestinations(rus).containsKey(GameMap.SALMI)){v.move(8,GameMap.SALMI);ok(v.winner==Side.RUSSIAN,"Salmi win");}
   // save/load roundtrip
   Engine s=setupGame();String saved=s.save();Engine loaded=Engine.load(saved,9);
@@ -96,18 +101,17 @@ public final class SelfTest{
   // cavalry advance into clear without marker
   Engine cv=setupGame();Unit c=cv.unit(8);
   for(Unit u:cv.units)if(u!=c)u.hex=null;
-  c.hex=new Hex(6,3);cv.phase=Phase.ADVANCE;cv.active=Side.RUSSIAN;
-  ok(cv.advanceDestinations(c).contains(new Hex(5,3)),"cavalry clear advance");
-  ok(!cv.advanceDestinations(c).contains(new Hex(5,4)),"cavalry no forest advance unmarked");
+  c.hex=new Hex(7,4);cv.phase=Phase.ADVANCE;cv.active=Side.RUSSIAN;
+  ok(cv.advanceDestinations(c).contains(new Hex(6,4)),"cavalry clear advance");
+  ok(!cv.advanceDestinations(c).contains(new Hex(7,5)),"cavalry no forest advance unmarked");
 
-  // Nisous Lake is water; ninth Russian setup hex is the (7,1) road hex
-  ok(GameMap.terrain(new Hex(7,2))==Terrain.WATER,"Nisous Lake water");
-  ok(!GameMap.RUSSIAN_SETUP.contains(new Hex(7,2)),"Nisous not setup");
-  ok(GameMap.RUSSIAN_SETUP.contains(new Hex(7,1))&&GameMap.road(new Hex(7,1)),"(7,1) road setup hex");
+  // Nisous Lake (10,3) is water, not a setup hex
+  ok(GameMap.terrain(GameMap.NISOUS)==Terrain.WATER,"Nisous Lake water");
+  ok(!GameMap.RUSSIAN_SETUP.contains(GameMap.NISOUS),"Nisous not setup");
   Engine nw=setupGame();Unit nc=nw.unit(8);
   for(Unit u:nw.units)if(u!=nc)u.hex=null;
-  nc.hex=new Hex(8,2);nw.phase=Phase.MOVE;nw.active=Side.RUSSIAN;nc.moved=false;
-  ok(!nw.moveDestinations(nc).containsKey(new Hex(7,2)),"cannot move into Nisous");
+  nc.hex=new Hex(9,3);nw.phase=Phase.MOVE;nw.active=Side.RUSSIAN;nc.moved=false;
+  ok(!nw.moveDestinations(nc).containsKey(GameMap.NISOUS),"cannot move into Nisous");
   // one attacker, one defender: second attacker prohibited, both sides
   // (regression: at() first-unit bug let Swedes pile on, blocked Russians)
   for(Side side:new Side[]{Side.RUSSIAN,Side.SWEDISH}){
@@ -129,6 +133,34 @@ public final class SelfTest{
    ma.resolveMelee(a1);
    ok(ma.pendingMelee.isEmpty(),side+" melee resolved");
   }
+  // terrain: tree icon decides (Simon), matches dominant colour.
+  // Edge hexes verified against printed map: no tree icon -> clear,
+  // tree icons present -> forest.
+  for(int[] h:new int[][]{{5,0},{6,0},{5,2},{1,3},{3,3},{2,4},{6,2},{6,3},{8,4},{9,5}})
+   ok(GameMap.terrain(new Hex(h[0],h[1]))==Terrain.CLEAR,"icon-clear ("+h[0]+","+h[1]+")");
+  for(int[] h:new int[][]{{2,3},{5,3},{5,4},{9,6},{13,5}})
+   ok(GameMap.terrain(new Hex(h[0],h[1]))==Terrain.FOREST,"icon-forest ("+h[0]+","+h[1]+")");
+  ok(GameMap.road(new Hex(9,5))&&GameMap.road(new Hex(12,4)),"road through (9,5)/(12,4)");
+  // Salmi ruling: advance into occupied Salmi does not win; must win melee.
+  for(int die:new int[]{6,1}){ // diff +1: die6=DD defender destroyed -> win; die1=AR attacker retreats -> no win
+   Engine sv=setupGame();Unit sa2=sv.unit(0),sd=sv.unit(16); // line morale3 vs militia morale1, village meleeDef1
+   for(Unit u:sv.units)if(u!=sa2&&u!=sd)u.hex=null;
+   sa2.hex=new Hex(3,5);sd.hex=GameMap.SALMI;
+   sv.phase=Phase.MARK_ADVANCING;sv.active=Side.RUSSIAN;
+   sv.toggleAdvancing(0);sv.endPhase();sv.endPhase();
+   sv.advance(0,GameMap.SALMI);
+   ok(sv.winner==null,"advance into occupied Salmi no instant win (die "+die+")");
+   ok(sv.pendingMelee.get(0)==16,"Salmi melee pending");
+   sv.endPhase();sv.scriptDice(die);sv.resolveMelee(0);
+   if(die==6)ok(sv.winner==Side.RUSSIAN&&sv.phase==Phase.GAME_OVER,"win melee, take Salmi -> Russian win");
+   else ok(sv.winner==null,"attacker repulsed from Salmi -> no win");
+  }
+  // advance into empty Salmi wins
+  Engine ev=setupGame();Unit ea=ev.unit(0);
+  for(Unit u:ev.units)if(u!=ea)u.hex=null;
+  ea.hex=new Hex(3,5);ev.phase=Phase.ADVANCE;ev.active=Side.RUSSIAN;ea.advancing=true;
+  ev.advance(0,GameMap.SALMI);
+  ok(ev.winner==Side.RUSSIAN,"advance into empty Salmi wins");
   System.out.println("SelfTest "+checks+" checks PASS");
  }
 }

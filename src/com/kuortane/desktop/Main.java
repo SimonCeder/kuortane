@@ -176,21 +176,21 @@ public final class Main extends JFrame{
      counters.put(n,ImageIO.read(new File("assets/"+n+".png")));
    }catch(Exception ex){ex.printStackTrace();}
   }
-  double scale(){return Math.min(getWidth()/3160.0,getHeight()/1880.0);}
+  double scale(){return Math.min(getWidth()/848.0,getHeight()/512.0);} // embedded map raster
   Point center(Hex h){
    double s=scale();
-   double x=(235+300*h.q())*s, y=((h.q()%2==1?195:375)+360*h.r())*s;
+   double x=(40+59*h.q())*s, y=((h.q()%2==1?34:68)+68*h.r())*s; // fitted to printed lines
    return new Point((int)x,(int)y);
   }
   Hex hexAt(int x,int y){
    Hex best=null;double bd=1e18;
-   for(int q=0;q<10;q++)for(int r=0;r<5;r++){Hex h=new Hex(q,r);Point c=center(h);
+   for(int q=0;q<14;q++)for(int r=0;r<7;r++){Hex h=new Hex(q,r);if(!h.onMap())continue;Point c=center(h);
     double d=(c.x-x)*(c.x-x)+(c.y-y)*(c.y-y);if(d<bd){bd=d;best=h;}}
-   return bd<Math.pow(190*scale(),2)?best:null;
+   return bd<Math.pow(38*scale(),2)?best:null;
   }
   void hexPoly(Graphics2D g,Hex h,Color fill,Color line){
    Point c=center(h);double s=scale();int[] xs=new int[6],ys=new int[6];
-   int[][] pts={{-205,0},{-102,-180},{102,-180},{205,0},{102,180},{-102,180}};
+   int[][] pts={{-40,0},{-20,-34},{20,-34},{40,0},{20,34},{-20,34}};
    for(int i=0;i<6;i++){xs[i]=c.x+(int)(pts[i][0]*s);ys[i]=c.y+(int)(pts[i][1]*s);}
    if(fill!=null){g.setColor(fill);g.fillPolygon(xs,ys,6);}
    if(line!=null){g.setColor(line);g.setStroke(new BasicStroke(2.5f));g.drawPolygon(xs,ys,6);}
@@ -202,7 +202,7 @@ public final class Main extends JFrame{
    super.paintComponent(gg);Graphics2D g=(Graphics2D)gg;
    g.setRenderingHint(RenderingHints.KEY_INTERPOLATION,RenderingHints.VALUE_INTERPOLATION_BILINEAR);
    double s=scale();
-   if(map!=null)g.drawImage(map,0,0,(int)(3160*s),(int)(1880*s),null);
+   if(map!=null)g.drawImage(map,0,0,(int)(848*s),(int)(512*s),null);
    // highlights
    try{
     if(engine.phase==Phase.SETUP_RUSSIAN||engine.phase==Phase.SETUP_SWEDISH)
@@ -219,8 +219,8 @@ public final class Main extends JFrame{
    Map<Hex,Integer> stack=new HashMap<>();
    for(Unit u:engine.units)if(u.hex!=null){
     int idx=stack.merge(u.hex,1,Integer::sum)-1;
-    Point c=center(u.hex);int w=(int)(150*s),hh=(int)(185*s);
-    int x=c.x-w/2+idx*(int)(60*s),y=c.y-hh/2+idx*(int)(30*s);
+    Point c=center(u.hex);int w=(int)(54*s),hh=(int)(54*s); // square counters
+    int x=c.x-w/2+idx*(int)(18*s),y=c.y-hh/2+idx*(int)(10*s);
     BufferedImage img=counters.get(counterKey(u));
     if(img!=null)g.drawImage(img,x,y,w,hh,null);
     else{g.setColor(u.side==Side.RUSSIAN?Color.GREEN:Color.CYAN);g.fillRect(x,y,w,hh);}

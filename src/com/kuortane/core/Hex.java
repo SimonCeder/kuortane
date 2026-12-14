@@ -1,7 +1,7 @@
 package com.kuortane.core;
 import java.util.*;
 public record Hex(int q,int r){
- public boolean onMap(){return q>=0&&q<10&&r>=0&&r<5;}
+ public boolean onMap(){return q>=0&&q<14&&r>=0&&r<7&&!(r==6&&(q==0||q==2||q==4));} // (0,6),(2,6),(4,6) cut by turn track
  public List<Hex> neighbors(){
   List<Hex> out=new ArrayList<>();
   out.add(new Hex(q,r-1)); out.add(new Hex(q,r+1));
@@ -25,9 +25,20 @@ public record Hex(int q,int r){
    default->throw new IllegalArgumentException("dir "+d);
   };
  }
- public int distance(Hex o){ // BFS on small map
-  if(equals(o))return 0; Set<Hex> seen=new HashSet<>(Set.of(this)); List<Hex> cur=List.of(this);
-  for(int d=1;;d++){List<Hex> nxt=new ArrayList<>();for(Hex h:cur)for(Hex n:h.neighbors())if(seen.add(n)){if(n.equals(o))return d;nxt.add(n);}cur=nxt;}
+ private static final int[][][][] DIST=new int[14][7][14][7];
+ static{ // precompute BFS distances once (AI evaluator calls distance heavily)
+  for(int q=0;q<14;q++)for(int r=0;r<7;r++){
+   Hex src=new Hex(q,r); int[][] d=DIST[q][r];
+   for(int[] row:d)Arrays.fill(row,99);
+   if(!src.onMap())continue;
+   Queue<Hex> bfs=new ArrayDeque<>();d[q][r]=0;bfs.add(src);
+   while(!bfs.isEmpty()){Hex h=bfs.poll();for(Hex n:h.neighbors())
+    if(d[n.q()][n.r()]==99){d[n.q()][n.r()]=d[h.q()][h.r()]+1;bfs.add(n);}}
+  }
+ }
+ public int distance(Hex o){
+  if(!onMap()||!o.onMap())return 99;
+  return DIST[q][r][o.q()][o.r()];
  }
  public String toString(){return "("+q+","+r+")";}
 }

@@ -71,7 +71,9 @@ Russians and all off-map Swedes may enter: Russians via either R hex,
 Swedes via S, as if moving by road. Only way off-map units enter.
 
 ## 9. Game end and victory
-Russians win immediately with a unit in Salmi (star). After 6 turns plus
+Russians win by taking Salmi (star): a Russian unit in Salmi with no
+Swedish defender there — advancing into an occupied Salmi requires first
+winning the melee (designer clarification). After 6 turns plus
 night, Swedes win if they have at least as many units on the map as the
 Russians; otherwise a draw.
 
