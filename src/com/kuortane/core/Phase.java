@@ -1,0 +1,3 @@
+package com.kuortane.core;
+import java.util.*;
+public enum Phase{ SETUP_RUSSIAN,SETUP_SWEDISH,FIRE,MOVE,MARK_ADVANCING,REACTION_FIRE,ADVANCE,MELEE,NIGHT_MOVE,GAME_OVER }

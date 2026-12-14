@@ -1,0 +1,255 @@
+package com.kuortane.desktop;
+import com.kuortane.core.*;
+import com.kuortane.ai.*;
+import javax.swing.*;
+import java.awt.*;
+import java.awt.event.*;
+import java.awt.image.BufferedImage;
+import java.io.*;
+import java.nio.file.*;
+import java.util.*;
+import javax.imageio.ImageIO;
+
+public final class Main extends JFrame{
+ Engine engine=new Engine(42);
+ final BoardPanel board=new BoardPanel();
+ final JTextArea logArea=new JTextArea(18,34);
+ final JLabel status=new JLabel();
+ final JComboBox<String> ruControl=new JComboBox<>(new String[]{"Human","Normal AI","Hard AI"});
+ final JComboBox<String> seControl=new JComboBox<>(new String[]{"Human","Normal AI","Hard AI"});
+ final DefaultListModel<String> offModel=new DefaultListModel<>();
+ final JList<String> offList=new JList<>(offModel);
+ final Deque<String> undoStack=new ArrayDeque<>();
+ Integer selectedUnit=null,selectedTarget=null; final Set<Integer> selectedShooters=new HashSet<>();
+ final javax.swing.Timer aiTimer;
+
+ Main(){
+  super("The Battle of Kuortane");
+  setDefaultCloseOperation(EXIT_ON_CLOSE);
+  ruControl.setSelectedIndex(1);seControl.setSelectedIndex(0);
+  JPanel side=new JPanel(new BorderLayout());
+  JPanel controls=new JPanel(new GridLayout(0,2,4,4));
+  controls.add(new JLabel("Russian:"));controls.add(ruControl);
+  controls.add(new JLabel("Swedish:"));controls.add(seControl);
+  JButton newGame=new JButton("New game");newGame.addActionListener(e->newGame());
+  JButton end=new JButton("End phase");end.addActionListener(e->humanEndPhase());
+  JButton fire=new JButton("Fire!");fire.addActionListener(e->humanFire());
+  JButton auto=new JButton("Auto setup");auto.addActionListener(e->autoSetup());
+  JButton undo=new JButton("Undo");undo.addActionListener(e->undo());
+  JButton save=new JButton("Save");save.addActionListener(e->saveLoad(true));
+  JButton load=new JButton("Load");load.addActionListener(e->saveLoad(false));
+  JButton melee=new JButton("Resolve melee");melee.addActionListener(e->resolveAllMelee());
+  for(JButton b:new JButton[]{newGame,end,fire,auto,undo,save,load,melee})controls.add(b);
+  side.add(controls,BorderLayout.NORTH);
+  JPanel mid=new JPanel(new BorderLayout());
+  mid.add(new JLabel("Off-map units (click to select at night):"),BorderLayout.NORTH);
+  offList.setVisibleRowCount(6);mid.add(new JScrollPane(offList),BorderLayout.CENTER);
+  side.add(mid,BorderLayout.CENTER);
+  logArea.setEditable(false);logArea.setFont(new Font(Font.MONOSPACED,Font.PLAIN,11));
+  side.add(new JScrollPane(logArea),BorderLayout.SOUTH);
+  add(board,BorderLayout.CENTER);add(side,BorderLayout.EAST);add(status,BorderLayout.SOUTH);
+  board.addMouseListener(new MouseAdapter(){public void mouseClicked(MouseEvent e){boardClick(e);}});
+  aiTimer=new javax.swing.Timer(650,e->aiStep());
+  setSize(1500,900);setLocationRelativeTo(null);
+  installRetreatChooser();refresh();aiTimer.start();
+ }
+ boolean isAi(Side s){return (s==Side.RUSSIAN?ruControl:seControl).getSelectedIndex()>0;}
+ KuortaneAi aiFor(Side s){
+  int idx=(s==Side.RUSSIAN?ruControl:seControl).getSelectedIndex();
+  return new KuortaneAi(idx==2?KuortaneAi.Difficulty.HARD:KuortaneAi.Difficulty.NORMAL,System.nanoTime());
+ }
+ Side actor(){
+  return switch(engine.phase){
+   case SETUP_RUSSIAN->Side.RUSSIAN;case SETUP_SWEDISH->Side.SWEDISH;
+   case REACTION_FIRE->engine.active.other();default->engine.active;};
+ }
+ void aiStep(){
+  if(engine.phase==Phase.GAME_OVER)return;
+  Side a=actor();if(!isAi(a))return;
+  pushUndo();
+  try{aiFor(a).act(engine);
+   if(engine.phase!=Phase.GAME_OVER&&engine.phase!=Phase.SETUP_RUSSIAN&&engine.phase!=Phase.SETUP_SWEDISH)engine.endPhase();
+  }catch(Exception ex){status.setText("AI error: "+ex.getMessage());ex.printStackTrace();}
+  installRetreatChooser();refresh();
+ }
+ void installRetreatChooser(){
+  engine.retreatChooser=(eng,u,exact,shorter)->{
+   java.util.List<Hex> opts=!exact.isEmpty()?exact:shorter;
+   if(isAi(u.side)||opts.size()<=1)return opts.isEmpty()?null:opts.get(0);
+   String[] names=opts.stream().map(h->GameMap.name(h)+" "+GameMap.terrain(h)).toArray(String[]::new);
+   int i=JOptionPane.showOptionDialog(this,u.label()+" retreats to:","Retreat",0,JOptionPane.QUESTION_MESSAGE,null,names,names[0]);
+   return opts.get(Math.max(0,i));
+  };
+ }
+ void pushUndo(){undoStack.push(engine.save());if(undoStack.size()>200)undoStack.removeLast();}
+ void undo(){if(!undoStack.isEmpty()){engine=Engine.load(undoStack.pop(),42);installRetreatChooser();clearSel();refresh();}}
+ void newGame(){engine=new Engine(System.nanoTime());undoStack.clear();clearSel();installRetreatChooser();refresh();}
+ void clearSel(){selectedUnit=null;selectedTarget=null;selectedShooters.clear();}
+ void autoSetup(){
+  Side a=actor();if(engine.phase!=Phase.SETUP_RUSSIAN&&engine.phase!=Phase.SETUP_SWEDISH)return;
+  pushUndo();new KuortaneAi(KuortaneAi.Difficulty.NORMAL,7).act(engine);refresh();
+ }
+ void humanEndPhase(){
+  if(isAi(actor()))return;pushUndo();
+  try{engine.endPhase();}catch(Exception ex){JOptionPane.showMessageDialog(this,ex.getMessage());undoStack.pop();}
+  clearSel();refresh();
+ }
+ void humanFire(){
+  if(selectedTarget==null||selectedShooters.isEmpty()){status.setText("Select target and shooters first");return;}
+  pushUndo();
+  try{engine.fire(new ArrayList<>(selectedShooters),selectedTarget);}catch(Exception ex){JOptionPane.showMessageDialog(this,ex.getMessage());undoStack.pop();}
+  clearSel();refresh();
+ }
+ void resolveAllMelee(){
+  pushUndo();
+  try{while(!engine.pendingMelee.isEmpty())engine.resolveMelee(engine.pendingMelee.keySet().iterator().next());}
+  catch(Exception ex){JOptionPane.showMessageDialog(this,ex.getMessage());}
+  refresh();
+ }
+ void saveLoad(boolean save){
+  JFileChooser fc=new JFileChooser();
+  if(save&&fc.showSaveDialog(this)==JFileChooser.APPROVE_OPTION){
+   try{Files.writeString(fc.getSelectedFile().toPath(),engine.save());}catch(Exception ex){status.setText(ex.getMessage());}
+  }else if(!save&&fc.showOpenDialog(this)==JFileChooser.APPROVE_OPTION){
+   try{engine=Engine.load(Files.readString(fc.getSelectedFile().toPath()),42);installRetreatChooser();refresh();}
+   catch(Exception ex){status.setText(ex.getMessage());}
+  }
+ }
+ void boardClick(MouseEvent e){
+  Hex h=board.hexAt(e.getX(),e.getY());if(h==null)return;
+  Side a=actor();if(isAi(a)||engine.phase==Phase.GAME_OVER)return;
+  try{
+   switch(engine.phase){
+    case SETUP_RUSSIAN,SETUP_SWEDISH->{
+      var pool=engine.setupPool(a);if(pool.isEmpty())return;
+      pushUndo();engine.placeSetup(pool.get(0).id,h);
+    }
+    case FIRE,REACTION_FIRE->{
+      Unit u=engine.at(h);if(u==null)return;
+      Side shooter=engine.phase==Phase.REACTION_FIRE?engine.active.other():engine.active;
+      if(u.side!=shooter){selectedTarget=u.id;selectedShooters.clear();}
+      else if(selectedTarget!=null){if(!selectedShooters.remove(u.id))selectedShooters.add(u.id);}
+    }
+    case MOVE,NIGHT_MOVE->{
+      Unit u=engine.at(h);
+      Integer offSel=offList.getSelectedIndex()>=0?offIds.get(offList.getSelectedIndex()):null;
+      if(selectedUnit!=null&&u==null){pushUndo();engine.move(selectedUnit,h);selectedUnit=null;}
+      else if(offSel!=null&&u==null){pushUndo();engine.move(offSel,h);offList.clearSelection();}
+      else if(u!=null&&u.side==engine.active)selectedUnit=u.id;
+    }
+    case MARK_ADVANCING->{Unit u=engine.at(h);if(u!=null){pushUndo();engine.toggleAdvancing(u.id);}}
+    case ADVANCE->{
+      Unit u=engine.at(h);
+      if(selectedUnit!=null&&(u==null||u.side!=engine.active)){pushUndo();engine.advance(selectedUnit,h);selectedUnit=null;}
+      else if(u!=null&&u.side==engine.active)selectedUnit=u.id;
+    }
+    case MELEE->{
+      for(Unit u:engine.allAt(h))if(engine.pendingMelee.containsKey(u.id)){pushUndo();engine.resolveMelee(u.id);break;}
+    }
+    case GAME_OVER->{}
+   }
+  }catch(Exception ex){status.setText(ex.getMessage());if(!undoStack.isEmpty())undoStack.pop();}
+  refresh();
+ }
+ java.util.List<Integer> offIds=new ArrayList<>();
+ void refresh(){
+  String phaseText=engine.phase+" — Turn "+(engine.night?"Night":engine.turn)+" — "+actor().label()+" to act";
+  if(engine.phase==Phase.SETUP_RUSSIAN||engine.phase==Phase.SETUP_SWEDISH){
+   var pool=engine.setupPool(actor());
+   if(!pool.isEmpty())phaseText+=" — place "+pool.get(0).label();
+  }
+  if(engine.phase==Phase.GAME_OVER)phaseText=engine.draw?"Draw":engine.winner.label()+" wins!";
+  status.setText(phaseText+"   |   Russian on map "+engine.onMap(Side.RUSSIAN).size()+" · Swedish "+engine.onMap(Side.SWEDISH).size());
+  logArea.setText(String.join("\n",engine.log));
+  logArea.setCaretPosition(logArea.getDocument().getLength());
+  offModel.clear();offIds.clear();
+  for(Unit u:engine.units)if(u.hex==null){offModel.addElement(u.label());offIds.add(u.id);}
+  board.repaint();
+ }
+ final class BoardPanel extends JPanel{
+  BufferedImage map;final Map<String,BufferedImage> counters=new HashMap<>();
+  BoardPanel(){
+   setPreferredSize(new Dimension(1050,640));setBackground(new Color(240,240,230));
+   try{
+    map=ImageIO.read(new File("assets/map.png"));
+    for(String n:new String[]{"ru_line","ru_jaeger","ru_cavalry","ru_artillery","se_brigade","se_regiment","se_militia","se_artillery"})
+     counters.put(n,ImageIO.read(new File("assets/"+n+".png")));
+   }catch(Exception ex){ex.printStackTrace();}
+  }
+  double scale(){return Math.min(getWidth()/3160.0,getHeight()/1880.0);}
+  Point center(Hex h){
+   double s=scale();
+   double x=(235+300*h.q())*s, y=((h.q()%2==1?195:375)+360*h.r())*s;
+   return new Point((int)x,(int)y);
+  }
+  Hex hexAt(int x,int y){
+   Hex best=null;double bd=1e18;
+   for(int q=0;q<10;q++)for(int r=0;r<5;r++){Hex h=new Hex(q,r);Point c=center(h);
+    double d=(c.x-x)*(c.x-x)+(c.y-y)*(c.y-y);if(d<bd){bd=d;best=h;}}
+   return bd<Math.pow(190*scale(),2)?best:null;
+  }
+  void hexPoly(Graphics2D g,Hex h,Color fill,Color line){
+   Point c=center(h);double s=scale();int[] xs=new int[6],ys=new int[6];
+   int[][] pts={{-205,0},{-102,-180},{102,-180},{205,0},{102,180},{-102,180}};
+   for(int i=0;i<6;i++){xs[i]=c.x+(int)(pts[i][0]*s);ys[i]=c.y+(int)(pts[i][1]*s);}
+   if(fill!=null){g.setColor(fill);g.fillPolygon(xs,ys,6);}
+   if(line!=null){g.setColor(line);g.setStroke(new BasicStroke(2.5f));g.drawPolygon(xs,ys,6);}
+  }
+  String counterKey(Unit u){
+   return (u.side==Side.RUSSIAN?"ru_":"se_")+u.kind.name().toLowerCase();
+  }
+  protected void paintComponent(Graphics gg){
+   super.paintComponent(gg);Graphics2D g=(Graphics2D)gg;
+   g.setRenderingHint(RenderingHints.KEY_INTERPOLATION,RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+   double s=scale();
+   if(map!=null)g.drawImage(map,0,0,(int)(3160*s),(int)(1880*s),null);
+   // highlights
+   try{
+    if(engine.phase==Phase.SETUP_RUSSIAN||engine.phase==Phase.SETUP_SWEDISH)
+     for(Hex h:engine.setupHexes(actor()))hexPoly(g,h,new Color(255,255,0,70),Color.YELLOW);
+    if(selectedUnit!=null){
+     Unit u=engine.unit(selectedUnit);
+     if(engine.phase==Phase.MOVE)for(Hex h:engine.moveDestinations(u).keySet())hexPoly(g,h,new Color(0,255,255,80),Color.CYAN);
+     if(engine.phase==Phase.ADVANCE)for(Hex h:engine.advanceDestinations(u))hexPoly(g,h,new Color(255,128,0,90),Color.ORANGE);
+     if(u.hex!=null)hexPoly(g,u.hex,null,Color.RED);
+    }
+    if(selectedTarget!=null){Unit t=engine.unit(selectedTarget);if(t.hex!=null)hexPoly(g,t.hex,new Color(255,0,0,70),Color.RED);}
+   }catch(Exception ignored){}
+   // units (offset stacked melee attackers)
+   Map<Hex,Integer> stack=new HashMap<>();
+   for(Unit u:engine.units)if(u.hex!=null){
+    int idx=stack.merge(u.hex,1,Integer::sum)-1;
+    Point c=center(u.hex);int w=(int)(150*s),hh=(int)(185*s);
+    int x=c.x-w/2+idx*(int)(60*s),y=c.y-hh/2+idx*(int)(30*s);
+    BufferedImage img=counters.get(counterKey(u));
+    if(img!=null)g.drawImage(img,x,y,w,hh,null);
+    else{g.setColor(u.side==Side.RUSSIAN?Color.GREEN:Color.CYAN);g.fillRect(x,y,w,hh);}
+    g.setColor(selectedShooters.contains(u.id)?Color.RED:Color.BLACK);
+    g.setStroke(new BasicStroke(selectedShooters.contains(u.id)?3f:1.2f));g.drawRect(x,y,w,hh);
+    if(u.advancing){g.setColor(Color.YELLOW);g.fillRect(x,y-14,74,14);g.setColor(Color.BLACK);
+     g.setFont(new Font(Font.SANS_SERIF,Font.BOLD,10));g.drawString("ADVANCE",x+3,y-3);}
+    if(u.fired||u.moved){g.setColor(new Color(0,0,0,90));g.fillRect(x,y+hh-12,w,12);}
+   }
+  }
+ }
+ public static void main(String[] args)throws Exception{
+  SwingUtilities.invokeLater(()->{
+   Main m=new Main();m.setVisible(true);
+   if(args.length>1&&args[0].equals("--screenshot")){
+    // auto setup both sides for a lively board
+    m.ruControl.setSelectedIndex(0);m.seControl.setSelectedIndex(0);
+    new KuortaneAi(KuortaneAi.Difficulty.NORMAL,7).act(m.engine);
+    new KuortaneAi(KuortaneAi.Difficulty.NORMAL,8).act(m.engine);
+    m.refresh();
+    javax.swing.Timer t=new javax.swing.Timer(900,e->{
+     try{
+      BufferedImage img=new BufferedImage(m.getWidth(),m.getHeight(),BufferedImage.TYPE_INT_RGB);
+      m.paint(img.createGraphics());ImageIO.write(img,"png",new File(args[1]));
+      System.out.println("screenshot "+args[1]);
+     }catch(Exception ex){ex.printStackTrace();}
+     System.exit(0);
+    });t.setRepeats(false);t.start();
+   }
+  });
+ }
+}
