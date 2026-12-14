@@ -92,3 +92,24 @@ retreat fallback. Implemented in the engine and the click-to-retreat
 UI (only full 2-step destinations are selectable). All measurements
 above were taken with the partial-retreat fallback and should be
 re-run before drawing balance conclusions from them.
+
+## Retreat-rule rerun (2026-12-14)
+
+Re-measured with Simon's full-2-step-or-eliminated retreat rule and the
+tuned Russian defaults (tempo 1.2, spearW 2, countEarly 16). Normal vs
+Normal, setup search both sides, 240 games, held-out seeds from 20000:
+**Russian 82 (34.2%), Swedish 114 (47.5%), draw 44 (18.3%),
+score 0.433**.
+
+Compared with the tuned 120-game measurement under the old
+partial-retreat fallback (Russian 36.7%, Swedish 44.2%, draw 19.2%,
+score 0.463, seeds from 9000), the stricter retreat rule did not help
+the Russians in this sample; if anything the Swedish edge grew,
+though the samples are different seeds and the difference is within
+noise. Russians remain behind in AI mirror play on the correct board.
+
+Retreat eliminations are frequent: 1,236 units eliminated for failing
+to retreat the full 2 steps across the 240 games (5.15 per game;
+800 Russian, 436 Swedish), against 3,052 successful retreats. The
+rule bites the attacker harder — Russian units advancing into the
+Swedish position often have no legal 2-step retreat when repulsed.
