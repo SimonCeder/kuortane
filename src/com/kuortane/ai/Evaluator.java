@@ -19,6 +19,16 @@ public final class Evaluator{
  // routes through them. fortAdjW penalises Russian units next to a
  // Swedish-occupied fortification.
  public double fortW=0, fortAdjW=0;
+ // Graded-victory variant: utility of the current points total, scaled
+ // up as the game nears its end so late play optimises the level, not
+ // the old binary Salmi outcome. Scoped to variant mode only.
+ public boolean graded=false;
+ public static double gradedUtility(int points){
+  return points*15.0+Engine.gradedLevelIndex(points)*50.0;
+ }
+ public static double gradedFactor(int turn){
+  return turn<=3?0.15:turn==4?0.35:turn==5?0.6:1.0;
+ }
  private static final java.util.Map<Double,double[][]> PATH_CACHE=new java.util.concurrent.ConcurrentHashMap<>();
  private static volatile double lastFortW=Double.NaN; private static volatile double[][] lastPath;
  static double[][] pathDist(double fortW){
@@ -42,6 +52,7 @@ public final class Evaluator{
  }
  double salmiDist(Hex h){return fortW>0?pathDist(fortW)[h.q()][h.r()]:h.distance(GameMap.SALMI);}
  public double score(Engine e){ // Russian perspective
+  if(graded&&(e.winner!=null||e.draw))return gradedUtility(e.gradedPoints());
   if(e.winner==Side.RUSSIAN)return 1000;
   if(e.winner==Side.SWEDISH)return -1000;
   if(e.draw)return drawVal;
@@ -75,9 +86,10 @@ public final class Evaluator{
   // closest Russian spearhead
   double best=99;for(Unit u:e.onMap(Side.RUSSIAN))best=Math.min(best,salmiDist(u.hex));
   if(best<99)s+=Math.max(0,7-best)*spearW*effTempo(e.turn)*(0.6+e.turn*0.25);
+  if(graded)s+=gradedUtility(e.gradedPoints())*gradedFactor(e.turn);
   return s;
  }
  public Evaluator copy(){Evaluator e=new Evaluator();e.tempo=tempo;e.distW=distW;e.spearW=spearW;e.nearW=nearW;e.drawVal=drawVal;e.countEarly=countEarly;e.countLate=countLate;e.retreatPen=retreatPen;
-  e.scheduleTurn=scheduleTurn;e.tempoEarly=tempoEarly;e.tempoLate=tempoLate;e.fortW=fortW;e.fortAdjW=fortAdjW;return e;}
+  e.scheduleTurn=scheduleTurn;e.tempoEarly=tempoEarly;e.tempoLate=tempoLate;e.fortW=fortW;e.fortAdjW=fortAdjW;e.graded=graded;return e;}
  public double forSide(Engine e,Side side){double s=score(e);return side==Side.RUSSIAN?s:-s;}
 }

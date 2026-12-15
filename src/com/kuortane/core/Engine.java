@@ -9,6 +9,16 @@ public final class Engine{
  public Side active=Side.RUSSIAN;
  public int turn=1; public boolean night=false;
  public Side winner=null; public boolean draw=false;
+ // Graded-victory variant (opt-in, default off = faithful original):
+ // Salmi does not end the game; at the end of turn 6 victory points
+ // (gradedPoints) map to Russian major/minor, draw, Swedish minor/major.
+ public boolean gradedVictory=false; public int gradedProfile=0;
+ // VP handicap to the Swedish side in graded mode (subtracted from the
+ // differential), chosen so both sides have similar winning chances.
+ public int gradedHandicap=0;
+ public static final int GRADED_DEFAULT_HANDICAP=1; // calibrated in BALANCE.md
+ public String victoryLevel=null; public int victoryPoints=0;
+ boolean salmiAnnounced=false;
  public final List<String> log=new ArrayList<>();
  final Random rng; final Deque<Integer> scripted=new ArrayDeque<>();
  int nightRussianAllowance=0; int nightEnteredRussian=0;
@@ -41,6 +51,8 @@ public final class Engine{
   Engine e=new Engine(new Random(rng.nextLong()));
   for(Unit u:units)e.units.add(u.copy());
   e.phase=phase;e.active=active;e.turn=turn;e.night=night;e.winner=winner;e.draw=draw;
+  e.gradedVictory=gradedVictory;e.gradedProfile=gradedProfile;e.gradedHandicap=gradedHandicap;e.victoryLevel=victoryLevel;
+  e.victoryPoints=victoryPoints;e.salmiAnnounced=salmiAnnounced;
   if(log.size()<200)e.log.addAll(log);e.nightRussianAllowance=nightRussianAllowance;e.nightEnteredRussian=nightEnteredRussian;
   e.quiet=quiet;e.pendingMelee.putAll(pendingMelee);e.scripted.addAll(scripted);return e;
  }
@@ -52,6 +64,44 @@ public final class Engine{
  public Unit at(Hex h){for(Unit u:units)if(h.equals(u.hex))return u;return null;}
  public List<Unit> allAt(Hex h){List<Unit> o=new ArrayList<>();for(Unit u:units)if(h.equals(u.hex))o.add(u);return o;}
  void say(String s){if(!quiet)log.add(s);}
+ // Graded-victory variant (Simon's scheme): each side scores 1 VP per
+ // own unit remaining on the map at game end, plus VP for holding
+ // Ruona and Salmi at the end. gradedPoints() is the VP differential
+ // (Russian VP - Swedish VP). Profiles: 0 = Ruona 2 / Salmi 3 (primary),
+ // 1 = 2/2, 2 = 3/3 (sensitivity). Taking Salmi does NOT end the game
+ // in variant mode; it is scored at the end like Ruona, so the Swedes
+ // can retake it and both sides play for margin in the last turns.
+ int[] gradedWeights(){ // {ruonaVp, salmiVp}
+  return switch(gradedProfile){case 1->new int[]{2,2};case 2->new int[]{3,3};
+   default->new int[]{2,3};};
+ }
+ int hexPoints(Hex h){
+  int[] w=gradedWeights();
+  int vp=h.equals(GameMap.RUONA)?w[0]:h.equals(GameMap.SALMI)?w[1]:0;
+  if(vp==0)return 0;
+  boolean ru=false,se=false;
+  for(Unit u:allAt(h)){if(u.side==Side.RUSSIAN)ru=true;else se=true;}
+  return ru&&!se?vp:se&&!ru?-vp:0;
+ }
+ // VP-differential swing if the occupant of h is dislodged (AI value).
+ public int gradedHexSwing(Hex h){
+  int[] w=gradedWeights();
+  return h.equals(GameMap.RUONA)?2*w[0]:h.equals(GameMap.SALMI)?2*w[1]:0;
+ }
+ public int gradedPoints(){ // differential after handicap
+  return onMap(Side.RUSSIAN).size()-onMap(Side.SWEDISH).size()
+   +hexPoints(GameMap.RUONA)+hexPoints(GameMap.SALMI)-gradedHandicap;
+ }
+ // Margin bands on the VP differential. Provisional; calibrated against
+ // the measured distribution in docs/BALANCE.md.
+ public static int gradedLevelIndex(int points){ // -2 SE major .. +2 RU major
+  return points>=5?2:points>=2?1:points>=-1?0:points>=-4?-1:-2;
+ }
+ public static String gradedLevelName(int points){
+  return switch(gradedLevelIndex(points)){
+   case 2->"Russian major victory";case 1->"Russian minor victory";
+   case 0->"Draw";case -1->"Swedish minor victory";default->"Swedish major victory";};
+ }
  void checkVictory(){
   // Simon's ruling: Russians must first win the melee and take Salmi.
   // Advancing into an occupied Salmi does not win; victory requires a
@@ -59,6 +109,14 @@ public final class Engine{
   // melee for the hex (i.e. after the defender retreats/is destroyed,
   // or moving/advancing into an empty Salmi).
   if(winner!=null)return;
+  if(gradedVictory){ // Salmi is points, not instant victory; play to turn 6
+   boolean ru=false,se=false;
+   for(Unit u:allAt(GameMap.SALMI)){if(u.side==Side.RUSSIAN)ru=true;else se=true;}
+   if(ru&&!se&&pendingMelee.keySet().stream().noneMatch(id->GameMap.SALMI.equals(unit(id).hex))){
+    if(!salmiAnnounced){salmiAnnounced=true;say("Russians take Salmi — graded victory: play continues, Swedes may retake it");}
+   }else if(se)salmiAnnounced=false;
+   return;
+  }
   boolean russian=false,swedish=false;
   for(Unit u:allAt(GameMap.SALMI)){if(u.side==Side.RUSSIAN)russian=true;else swedish=true;}
   if(!russian||swedish)return;
@@ -410,7 +468,15 @@ public final class Engine{
   }else if(turn>=6){
    int ru=onMap(Side.RUSSIAN).size(),se=onMap(Side.SWEDISH).size();
    phase=Phase.GAME_OVER;
-   if(se>=ru){winner=Side.SWEDISH;say("Game end: Swedish "+se+" units vs Russian "+ru+" — Swedish win");}
+   if(gradedVictory){
+    victoryPoints=gradedPoints();victoryLevel=gradedLevelName(victoryPoints);
+    int lvl=gradedLevelIndex(victoryPoints);
+    if(lvl>0)winner=Side.RUSSIAN;else if(lvl<0)winner=Side.SWEDISH;else draw=true;
+    say("Game end (graded): VP differential "+victoryPoints+" — "+victoryLevel
+     +" (units RU "+ru+" vs SE "+se+", Ruona "+hexPoints(GameMap.RUONA)
+     +", Salmi "+hexPoints(GameMap.SALMI)+")");
+   }
+   else if(se>=ru){winner=Side.SWEDISH;say("Game end: Swedish "+se+" units vs Russian "+ru+" — Swedish win");}
    else{draw=true;say("Game end: Swedish "+se+" units vs Russian "+ru+" — draw");}
   }else{
    turn++;active=Side.RUSSIAN;resetFlags(active);phase=Phase.FIRE;say("Turn "+turn+" — Russian fire");
@@ -420,7 +486,8 @@ public final class Engine{
  public String save(){
   StringBuilder b=new StringBuilder();
   b.append(phase).append(' ').append(active).append(' ').append(turn).append(' ').append(night).append(' ')
-   .append(nightRussianAllowance).append(' ').append(nightEnteredRussian).append('\n');
+   .append(nightRussianAllowance).append(' ').append(nightEnteredRussian)
+   .append(' ').append(gradedVictory?1:0).append(' ').append(gradedProfile).append(' ').append(gradedHandicap).append('\n');
   for(Unit u:units)b.append(u.id).append(' ').append(u.hex==null?"-":u.hex.q()+","+u.hex.r()).append(' ')
    .append(u.advancing?1:0).append(u.fired?1:0).append(u.moved?1:0).append(u.advanced?1:0).append('\n');
   for(var e:pendingMelee.entrySet())b.append("M ").append(e.getKey()).append(' ').append(e.getValue()).append('\n');
@@ -431,6 +498,8 @@ public final class Engine{
   String[] h=lines[0].split(" ");
   e.phase=Phase.valueOf(h[0]);e.active=Side.valueOf(h[1]);e.turn=Integer.parseInt(h[2]);e.night=Boolean.parseBoolean(h[3]);
   e.nightRussianAllowance=Integer.parseInt(h[4]);e.nightEnteredRussian=Integer.parseInt(h[5]);
+  if(h.length>7){e.gradedVictory=h[6].equals("1");e.gradedProfile=Integer.parseInt(h[7]);}
+  if(h.length>8)e.gradedHandicap=Integer.parseInt(h[8]);
   for(int i=1;i<lines.length;i++){
    String[] p=lines[i].split(" ");
    if(p[0].equals("M")){e.pendingMelee.put(Integer.parseInt(p[1]),Integer.parseInt(p[2]));continue;}

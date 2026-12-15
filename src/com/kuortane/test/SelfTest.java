@@ -220,6 +220,40 @@ public final class SelfTest{
   ok(ro3.lastRetreatOptions.isEmpty(),"no retreat options offered when impossible");
   ok(!chooserCalled[0],"no retreat choice when elimination is forced");
   ok(ro3.log.stream().anyMatch(l->l.contains("eliminated")),"elimination logged");
+  // Graded-victory variant (Simon's scheme): 1 VP/unit remaining,
+  // Ruona 2 / Salmi 3 VP to holder; differential, Salmi not instant.
+  Engine gv=setupGame();gv.gradedVictory=true;
+  for(Unit u:gv.units)u.hex=null;
+  gv.unit(0).hex=GameMap.SALMI;      // RU +3
+  gv.unit(1).hex=GameMap.RUONA;      // RU +2
+  gv.unit(11).hex=GameMap.JYLHA;     // no VP
+  gv.unit(12).hex=new Hex(7,3); // no VP
+  // units 2 vs 2 diff 0 -> differential 5
+  ok(gv.gradedPoints()==5,"graded VP diff 3+2=5, got "+gv.gradedPoints());
+  gv.gradedProfile=1;ok(gv.gradedPoints()==4,"graded 2/2 diff 4, got "+gv.gradedPoints());
+  gv.gradedProfile=2;ok(gv.gradedPoints()==6,"graded 3/3 diff 6, got "+gv.gradedPoints());
+  gv.gradedProfile=0;
+  ok(Engine.gradedLevelIndex(5)==2&&Engine.gradedLevelIndex(2)==1
+   &&Engine.gradedLevelIndex(0)==0&&Engine.gradedLevelIndex(-2)==-1
+   &&Engine.gradedLevelIndex(-5)==-2,"graded level thresholds");
+  gv.phase=Phase.ADVANCE;gv.active=Side.RUSSIAN;gv.unit(0).hex=new Hex(3,5);
+  gv.unit(0).advancing=true;gv.advance(0,GameMap.SALMI);
+  ok(gv.winner==null&&gv.phase!=Phase.GAME_OVER,"graded: taking Salmi does not end game");
+  // end of turn 6 decides by VP differential
+  Engine ge=setupGame();ge.gradedVictory=true;
+  for(Unit u:ge.units)u.hex=null;
+  ge.unit(0).hex=GameMap.SALMI;ge.unit(11).hex=new Hex(0,0);ge.unit(12).hex=new Hex(0,1);
+  ge.turn=6;ge.phase=Phase.MELEE;ge.active=Side.SWEDISH;ge.endPhase();
+  // diff: units 1-2=-1, Salmi +3 -> 2 = Russian minor
+  ok(ge.phase==Phase.GAME_OVER&&ge.winner==Side.RUSSIAN&&ge.victoryPoints==2,
+   "graded end diff 2 RU minor, got "+ge.victoryPoints+" "+ge.victoryLevel);
+  ge.gradedHandicap=2;
+  ok(ge.gradedPoints()==0&&Engine.gradedLevelIndex(ge.gradedPoints())==0,
+   "handicap 2 centres diff 2 to draw");
+  // faithful default unchanged: Salmi still instant, flag off by default
+  ok(!new Engine(1).gradedVictory,"graded variant default off");
+  Engine gl=Engine.load(gv.save(),5);
+  ok(gl.gradedVictory&&gl.gradedProfile==gv.gradedProfile,"save/load keeps graded flag");
   System.out.println("SelfTest "+checks+" checks PASS");
  }
 }

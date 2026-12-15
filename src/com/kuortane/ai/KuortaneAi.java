@@ -196,7 +196,7 @@ public final class KuortaneAi{
     if(sim.phase!=Phase.GAME_OVER&&sim.phase!=Phase.SETUP_RUSSIAN&&sim.phase!=Phase.SETUP_SWEDISH)sim.endPhase();
    }
    double s=eval.forSide(sim,side);
-   if(sim.winner==side)s+=500;else if(sim.winner!=null)s-=500;else if(sim.draw)s+=(side==Side.RUSSIAN?-80:80);
+   if(!eval.graded){if(sim.winner==side)s+=500;else if(sim.winner!=null)s-=500;else if(sim.draw)s+=(side==Side.RUSSIAN?-80:80);}
    total+=s;
   }
   return total;
@@ -217,6 +217,7 @@ public final class KuortaneAi{
      int diff=e.fireDiff(atkU,def,e.phase==Phase.REACTION_FIRE);
      double pRetreat=0;for(int die=1;die<=6;die++){CrtResult r=Engine.crt(diff,die);if(r==CrtResult.DR||r==CrtResult.DD)pRetreat+=1.0/6;}
      double retreatValue=5+unitValue(def)*0.35+(e.retreatSafe(def)?0:7)+(def.advancing?4:0);
+     if(eval.graded)retreatValue+=e.gradedHexSwing(def.hex)*15.0*Evaluator.gradedFactor(e.turn);
      double gain=pRetreat*retreatValue-atk.size()*0.55;
      if(gain>bestGain){bestGain=gain;bestAtk=atk;bestDef=def.id;}
     }
@@ -279,7 +280,7 @@ public final class KuortaneAi{
    if(sim.phase!=Phase.GAME_OVER)sim.endPhase();
   }
   double s=eval.forSide(sim,perspective);
-  if(sim.winner==perspective)s+=500;else if(sim.winner!=null)s-=500;
+  if(!eval.graded){if(sim.winner==perspective)s+=500;else if(sim.winner!=null)s-=500;}
   return s;
  }
  // ---------- mark / advance / melee ----------
@@ -311,6 +312,13 @@ public final class KuortaneAi{
      case AD->-unitValue(atk)-4; case AR->-4-(e.retreatSafe(atk)?0:7);
      case EX->unitValue(def)-unitValue(atk); case DR->4+(e.retreatSafe(def)?0:7);
      case DD->unitValue(def)+4;};
+    if(eval.graded){ // village/fort points at stake in this melee
+     double gf=15.0*Evaluator.gradedFactor(e.turn);
+     delta+=switch(Engine.crt(diff,die)){
+      case AD,AR->-e.gradedHexSwing(atk.hex)*gf*0.5; // attacker-centric delta
+      case DR,DD->e.gradedHexSwing(def.hex)*gf*0.5;
+      case EX->0;};
+    }
     exp+=delta/6;
    }
    base+=(perspective==atk.side?exp:-exp);

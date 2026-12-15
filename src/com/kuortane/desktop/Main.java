@@ -18,6 +18,7 @@ public final class Main extends JFrame{
  final JLabel status=new JLabel();
  final JComboBox<String> ruControl=new JComboBox<>(new String[]{"Human","Normal AI","Hard AI"});
  final JComboBox<String> seControl=new JComboBox<>(new String[]{"Human","Normal AI","Hard AI"});
+ final JCheckBox gradedBox=new JCheckBox("Graded victory (variant)");
  final DefaultListModel<String> offModel=new DefaultListModel<>();
  final JList<String> offList=new JList<>(offModel);
  final Deque<String> undoStack=new ArrayDeque<>();
@@ -45,6 +46,7 @@ public final class Main extends JFrame{
   JButton load=new JButton("Load");load.addActionListener(e->saveLoad(false));
   JButton melee=new JButton("Resolve melee");melee.addActionListener(e->resolveAllMelee());
   for(JButton b:new JButton[]{newGame,end,fire,auto,undo,save,load,melee})controls.add(b);
+  controls.add(gradedBox);controls.add(new JLabel("(applies on New game)"));
   side.add(controls,BorderLayout.NORTH);
   JPanel mid=new JPanel(new BorderLayout());
   mid.add(listLabel,BorderLayout.NORTH);
@@ -74,7 +76,8 @@ public final class Main extends JFrame{
  boolean isAi(Side s){return (s==Side.RUSSIAN?ruControl:seControl).getSelectedIndex()>0;}
  KuortaneAi aiFor(Side s){
   int idx=(s==Side.RUSSIAN?ruControl:seControl).getSelectedIndex();
-  return new KuortaneAi(idx==2?KuortaneAi.Difficulty.HARD:KuortaneAi.Difficulty.NORMAL,System.nanoTime()).forSide(s);
+  KuortaneAi ai=new KuortaneAi(idx==2?KuortaneAi.Difficulty.HARD:KuortaneAi.Difficulty.NORMAL,System.nanoTime()).forSide(s);
+  ai.eval.graded=engine.gradedVictory;return ai;
  }
  Side actor(){
   return switch(engine.phase){
@@ -116,12 +119,15 @@ public final class Main extends JFrame{
  boolean retreatPending(){return pendingRetreatOptions!=null;}
  void pushUndo(){undoStack.push(engine.save());if(undoStack.size()>200)undoStack.removeLast();}
  void undo(){if(retreatPending())return;if(!undoStack.isEmpty()){engine=Engine.load(undoStack.pop(),42);installRetreatChooser();clearSel();refresh();}}
- void newGame(){if(retreatPending())return;setupSelectedId=null;engine=new Engine(System.nanoTime());undoStack.clear();clearSel();installRetreatChooser();refresh();}
+ void newGame(){if(retreatPending())return;setupSelectedId=null;engine=new Engine(System.nanoTime());
+  engine.gradedVictory=gradedBox.isSelected();engine.gradedHandicap=Engine.GRADED_DEFAULT_HANDICAP;
+  undoStack.clear();clearSel();installRetreatChooser();refresh();}
  void clearSel(){selectedUnit=null;selectedTarget=null;selectedShooters.clear();}
  void autoSetup(){
   if(retreatPending())return;
   Side a=actor();setupSelectedId=null;if(engine.phase!=Phase.SETUP_RUSSIAN&&engine.phase!=Phase.SETUP_SWEDISH)return;
-  pushUndo();new KuortaneAi(KuortaneAi.Difficulty.NORMAL,7).act(engine);refresh();
+  pushUndo();KuortaneAi ai=new KuortaneAi(KuortaneAi.Difficulty.NORMAL,7).forSide(a);
+  ai.eval.graded=engine.gradedVictory;ai.act(engine);refresh();
  }
  void humanEndPhase(){
   if(retreatPending()||isAi(actor()))return;pushUndo();
@@ -225,9 +231,12 @@ public final class Main extends JFrame{
    if(sel!=null)phaseText+=" — "+(sel.hex==null?"place ":"move ")+sel.label()
     +" (select unit in list, click hex; right-click placed unit to remove)";
   }
-  if(engine.phase==Phase.GAME_OVER)phaseText=engine.draw?"Draw":engine.winner.label()+" wins!";
+  if(engine.phase==Phase.GAME_OVER)phaseText=engine.gradedVictory
+   ?engine.victoryLevel+" ("+engine.victoryPoints+" points)"
+   :engine.draw?"Draw":engine.winner.label()+" wins!";
   if(pendingRetreatOptions==null)
-   status.setText(phaseText+"   |   Russian on map "+engine.onMap(Side.RUSSIAN).size()+" · Swedish "+engine.onMap(Side.SWEDISH).size());
+   status.setText(phaseText+"   |   Russian on map "+engine.onMap(Side.RUSSIAN).size()+" · Swedish "+engine.onMap(Side.SWEDISH).size()
+    +(engine.gradedVictory?"   |   Graded points "+engine.gradedPoints()+" ("+Engine.gradedLevelName(engine.gradedPoints())+")":""));
   logArea.setText(String.join("\n",engine.log));
   logArea.setCaretPosition(logArea.getDocument().getLength());
   offModel.clear();offIds.clear();
@@ -341,6 +350,7 @@ public final class Main extends JFrame{
  public static void main(String[] args)throws Exception{
   SwingUtilities.invokeLater(()->{
    Main m=new Main();m.setVisible(true);
+   for(String a:args)if(a.equals("--graded")){m.gradedBox.setSelected(true);m.newGame();}
    if(args.length>1&&(args[0].equals("--screenshot")||args[0].equals("--screenshot-retreat"))){
     m.ruControl.setSelectedIndex(0);m.seControl.setSelectedIndex(0);
     if(args[0].equals("--screenshot")){

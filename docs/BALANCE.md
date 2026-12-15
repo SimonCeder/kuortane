@@ -167,3 +167,68 @@ then push after the night reinforcements. Russian wins are roughly
 unchanged (36.7% vs 37.9%) but Swedish wins halve (45% -> 23%),
 converted mostly to draws: the Russian AI now rarely loses, but
 still takes Salmi only about a third of the time.
+
+## Graded-victory variant (2026-12-15)
+
+Simon's scheme, opt-in variant (original rules remain the default):
+no instant Salmi win — all VP counted at the end of turn 6. Each side
+scores 1 VP per own unit remaining on the map, plus VP for holding
+Ruona and Salmi at the end. The AI optimises the VP differential in
+variant mode (evaluator utility scaled up over turns 4-6, village
+swing valued in fire/melee decisions, terminal value = differential,
+not binary win/loss), so the measurement is of AI playing for margin.
+
+Margin bands on the differential (Russian VP - Swedish VP, after
+handicap): >=5 Russian major, 2-4 Russian minor, -1..1 draw,
+-4..-2 Swedish minor, <=-5 Swedish major.
+
+Screening, Normal vs Normal, setup search both sides, 60 games per
+config, seeds from 70000, no handicap:
+
+| Config | RU win | SE win | Draw | Avg diff | Salmi RU | Villages RU/SE |
+|---|---|---|---|---|---|---|
+| baseline (faithful) | 20 | 10 | 30 | +0.88 raw | 33% | 0.40 / 1.57 |
+| Ruona 2 / Salmi 3 | 27 | 17 | 16 | +1.57 | 38% | 0.93 / 1.80 |
+| Ruona 2 / Salmi 2 | 33 | 12 | 15 | +1.68 | 33% | 0.95 / 1.83 |
+| Ruona 3 / Salmi 3 | 29 | 15 | 16 | +1.15 | 30% | 1.03 / 1.83 |
+
+Raw differential is Russian-leaning (Russians end with more units on
+the map, ~6.8 vs ~5.0), so the handicap goes to the Swedish side.
+From the Ruona 2 / Salmi 3 histogram, a 1 VP Swedish handicap centres
+win chances best (screening: RU 23 / SE 25 / draw 12); 2 VP overshoots
+(RU 20 / SE 30). Integer handicap is fine — no half-point needed.
+
+Validation, fresh held-out seeds from 90000, 240 games, Ruona 2 /
+Salmi 3, Swedish handicap 1 VP, AI aware of the handicap:
+
+| Level | Games |
+|---|---|
+| Russian major | 57 (23.8%) |
+| Russian minor | 39 (16.3%) |
+| Draw | 60 (25.0%) |
+| Swedish minor | 55 (22.9%) |
+| Swedish major | 29 (12.1%) |
+
+Russian wins 96 (40.0%), Swedish 84 (35.0%), draws 60 (25.0%),
+average adjusted differential +0.66. Same-seed faithful baseline:
+Russian 71 (29.6%), Swedish 53 (22.1%), draws 116 (48.3%) — the
+variant roughly halves draws and gives both sides wins to play for.
+(With a 2 VP handicap the same histogram would read RU 85 / SE 105 /
+draw 50, so 1 VP is the better centre; the 5-point RU/SE gap at
+1 VP is within noise at n=240.)
+
+Behaviour vs same-seed baseline: Salmi held by Russians at the end
+35.4% vs 29.6%; villages held RU 1.05 vs 0.39 (Ruona is now fought
+over), SE 1.76 vs 1.53; units remaining RU 6.76 vs 6.91, SE 5.14 vs
+5.41 (more fighting, both sides bleed a little more); Swedish units
+east of the line (q>=9) 0.26 per game vs 0.00 — the Swedish
+counterattack into the Russian rear exists only in the variant.
+Russian penetration unchanged (units q<=5: 3.28 vs 3.31).
+The final level differs from the level at the start of turn 6 in
+31% of games, and from the start of turn 5 in 48% — the last turns
+are live, not a formality.
+
+Caveats: AI mirror play, not human balance; the Swedish AI may use
+the counterattack option better or worse than a human. The variant
+is default-off (checkbox in the UI / `--graded`); adopting it as the
+default is Simon's decision.

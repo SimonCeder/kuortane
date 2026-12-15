@@ -14,6 +14,7 @@ and `test` packages under `src/com/kuortane/`.
 ./run.sh test       # SelfTest + AiSelfTest
 ./run.sh bench 40   # AI-vs-AI balance, Normal vs Normal, setup search
 ./run.sh bench 40 1.3   # with Russian tempo parameter
+./run.sh bench graded 240 0 90000 1  # graded-victory variant measurement
 ```
 
 Requires a JDK 17+ (`java`/`javac` on PATH, or set `JAVA`/`JAVAC`).
@@ -26,6 +27,14 @@ Requires a JDK 17+ (`java`/`javac` on PATH, or set `JAVA`/`JAVAC`).
 - Mark Advancing: click units adjacent to the enemy.
 - Night: select off-map unit in the list, click entry destination.
 - Melee: click an attacking unit, or **Resolve melee**.
+- **Graded victory (variant)** checkbox + New game (or `./run.sh play` then
+  tick it; `./run.sh play --graded` preselects): opt-in variant, original rules are the
+  default. Salmi no longer ends the game; at the end of turn 6 each side
+  scores 1 VP per own unit remaining on the map, +2 VP for holding Ruona,
+  +3 VP for holding Salmi, and the Swedish side gets a 1 VP handicap.
+  VP differential (Russian − Swedish): ≥5 Russian major, 2–4 Russian
+  minor, −1..1 draw, −4..−2 Swedish minor, ≤−5 Swedish major. The AI
+  optimises the VP differential in variant mode. See docs/BALANCE.md.
 - Undo, save/load included. Retreat destination is chosen by the unit's owner.
 
 ## AI
